@@ -1,9 +1,12 @@
 import type {
   AddExpensePayload,
+  AddIncomePayload,
   AppSettings,
+  DeleteIncomePayload,
   LoadFixedExpensesPayload,
   MarkCardPaidPayload,
   MesNombre,
+  MoveIncomePayload,
   PingResponse,
   SaveIncomePayload,
   SummaryResponse,
@@ -146,6 +149,67 @@ export function addExpense(
 ): Promise<AddExpenseResponse> {
   return apiPost<AddExpenseResponse>(settings, {
     action: 'add',
+    ...payload,
+  });
+}
+
+export interface AddIncomeResponse extends BaseApiResponse {
+  ok: true;
+  rowNumber: number;
+  anio: number;
+  mes: MesNombre;
+  migratedPrior?: boolean;
+  ingresos: {
+    q1: number;
+    q2: number;
+    otros: number;
+    total: number;
+  };
+  message: string;
+}
+
+export function addIncomeEntry(
+  settings: AppSettings,
+  payload: AddIncomePayload
+): Promise<AddIncomeResponse> {
+  return apiPost<AddIncomeResponse>(settings, {
+    action: 'addIncome',
+    ...payload,
+  });
+}
+
+export interface MoveIncomeResponse extends BaseApiResponse {
+  ok: true;
+  rowNumber: number;
+  concepto: string;
+  cuenta: string;
+  disponibilidad: string;
+  message: string;
+}
+
+export function moveIncomeEntry(
+  settings: AppSettings,
+  payload: MoveIncomePayload
+): Promise<MoveIncomeResponse> {
+  return apiPost<MoveIncomeResponse>(settings, {
+    action: 'moveIncome',
+    ...payload,
+  });
+}
+
+export interface DeleteIncomeResponse extends BaseApiResponse {
+  ok: true;
+  anio: number;
+  mes: MesNombre;
+  message: string;
+}
+
+export function deleteIncomeEntry(
+  settings: AppSettings,
+  payload: DeleteIncomePayload
+): Promise<DeleteIncomeResponse> {
+  return apiPost<DeleteIncomeResponse>(settings, {
+    action: 'deleteIncome',
     ...payload,
   });
 }

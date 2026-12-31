@@ -6,13 +6,15 @@ import { RegisterTab } from './components/RegisterTab';
 import { SettingsTab } from './components/SettingsTab';
 import { SummaryTab } from './components/SummaryTab';
 import { Toast } from './components/Toast';
-import { CAMPOS_INGRESO } from './constants/budget';
 import {
   ApiNetworkError,
   addExpense,
+  addIncomeEntry,
+  deleteIncomeEntry,
   fetchSummary,
   loadFixedExpenses,
   markCardPaid,
+  moveIncomeEntry,
   pingServer,
   saveIncome,
   updateExpenseStatus,
@@ -32,9 +34,13 @@ import {
 } from './services/storage';
 import type {
   AddExpensePayload,
+  AddIncomePayload,
   AppSettings,
   AppTab,
+  CuentaIngreso,
+  DisponibilidadIngreso,
   EstadoGasto,
+  IngresoMovimiento,
   LocalMovementItem,
   MedioPago,
   MesNombre,
@@ -42,7 +48,6 @@ import type {
   OfflineOperation,
   PingResponse,
   QuincenaFilter,
-  SaveIncomePayload,
   SummaryResponse,
   ToastMessage,
 } from './types/budget';
@@ -159,6 +164,8 @@ export default function App() {
           try {
             if (op.type === 'add') {
               await addExpense(settings, op.payload);
+            } else if (op.type === 'addIncome') {
+              await addIncomeEntry(settings, op.payload);
             } else {
               await saveIncome(settings, op.payload);
             }
@@ -230,7 +237,6 @@ export default function App() {
     if (isOnline && configured && queue.length > 0) {
       void syncOfflineQueue(true);
     }
-    // Solo al montar o cuando el usuario termina de configurar credenciales
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [configured]);
 
@@ -323,8 +329,8 @@ export default function App() {
     }
   };
 
-  // Registrar Ingreso (online con fallback automático a cola offline)
-  const handleSubmitIncome = async (payload: SaveIncomePayload): Promise<boolean> => {
+  // Registrar Ingreso Detallado (online con fallback automático a cola offline)
+  const handleSubmitIncome = async (payload: AddIncomePayload): Promise<boolean> => {
     if (!configured) {
       showToast('warning', 'Configura primero la URL y el PIN en la pestaña Ajustes.');
       setActiveTab('settings');
@@ -333,17 +339,14 @@ export default function App() {
 
     const opId = createOperationId();
     const nowIso = new Date().toISOString();
-    const campoLabel =
-      CAMPOS_INGRESO.find((c) => c.value === payload.campo)?.label ?? payload.campo;
-    const concepto = `Ingreso ${campoLabel}`;
-    const fechaLabel = `${payload.mes} ${payload.anio}`;
-    const detalle =
-      payload.modo === 'sumar' ? 'Sumar a lo registrado' : 'Establecer valor exacto';
+    const dispShort =
+      payload.disponibilidad === 'Ahorro / Cajita / Bolsillo' ? 'Cajita/Bolsillo' : 'Disponible';
+    const detalle = `${payload.cuenta} · ${payload.categoria} · ${dispShort}`;
 
     const enqueueLocal = (reasonMsg: string) => {
       const nextOp: OfflineOperation = {
         id: opId,
-        type: 'saveIncome',
+        type: 'addIncome',
         createdAt: nowIso,
         payload,
       };
@@ -355,16 +358,16 @@ export default function App() {
         prependLocalHistory(prev, {
           id: opId,
           kind: 'ingreso',
-          fecha: fechaLabel,
-          concepto,
+          fecha: payload.fecha,
+          concepto: payload.concepto,
           valor: payload.valor,
           detalle,
           estadoSync: 'queued',
           createdAt: nowIso,
-          quincena: campoLabel,
-          medio: 'INGRESO',
-          categoria: 'Ingresos',
-          estado: payload.modo,
+          quincena: payload.rubro,
+          medio: payload.cuenta,
+          categoria: payload.categoria,
+          estado: payload.disponibilidad,
         })
       );
       showToast('warning', reasonMsg);
@@ -376,24 +379,24 @@ export default function App() {
     }
 
     try {
-      const res = await saveIncome(settings, payload);
+      const res = await addIncomeEntry(settings, payload);
       setLocalHistory((prev) =>
         prependLocalHistory(prev, {
           id: opId,
           kind: 'ingreso',
-          fecha: fechaLabel,
-          concepto,
+          fecha: payload.fecha,
+          concepto: payload.concepto,
           valor: payload.valor,
           detalle,
           estadoSync: 'synced',
           createdAt: nowIso,
-          quincena: campoLabel,
-          medio: 'INGRESO',
-          categoria: 'Ingresos',
-          estado: payload.modo,
+          quincena: payload.rubro,
+          medio: payload.cuenta,
+          categoria: payload.categoria,
+          estado: payload.disponibilidad,
         })
       );
-      showToast('success', res.message || `Ingreso guardado para ${payload.mes} ${payload.anio}.`);
+      showToast('success', res.message || `Ingreso registrado en ${payload.cuenta}.`);
       return true;
     } catch (err) {
       if (err instanceof ApiNetworkError) {
@@ -447,6 +450,38 @@ export default function App() {
     }
   };
 
+  const handleMoveIncome = async (
+    income: IngresoMovimiento,
+    cuenta: CuentaIngreso,
+    disponibilidad: DisponibilidadIngreso
+  ) => {
+    try {
+      const res = await moveIncomeEntry(settings, {
+        rowNumber: income.rowNumber,
+        concepto: income.concepto,
+        cuenta,
+        disponibilidad,
+      });
+      showToast('success', res.message);
+      await loadSummaryData(summaryAnio, summaryMes, true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo mover el ingreso.');
+    }
+  };
+
+  const handleDeleteIncome = async (income: IngresoMovimiento) => {
+    try {
+      const res = await deleteIncomeEntry(settings, {
+        rowNumber: income.rowNumber,
+        concepto: income.concepto,
+      });
+      showToast('success', res.message);
+      await loadSummaryData(summaryAnio, summaryMes, true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo eliminar el ingreso.');
+    }
+  };
+
   // Acciones de Ajustes
   const handleSaveSettings = (next: AppSettings) => {
     saveSettings(next);
@@ -470,6 +505,7 @@ export default function App() {
       localHistory,
       queue,
       cachedMovements: summary?.movimientos,
+      cachedIncomes: summary?.ingresosDetalle,
     });
     showToast('info', 'Respaldo local exportado en formato CSV.');
   };
@@ -549,6 +585,8 @@ export default function App() {
             onLoadFixedExpenses={handleLoadFixedExpenses}
             onMarkCardPaid={handleMarkCardPaid}
             onUpdateStatus={handleUpdateStatus}
+            onMoveIncome={handleMoveIncome}
+            onDeleteIncome={handleDeleteIncome}
             onGoToSettings={() => setActiveTab('settings')}
           />
         )}

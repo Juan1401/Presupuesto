@@ -1,16 +1,27 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
+  ArrowUpCircle,
   Check,
   CreditCard,
   ListChecks,
+  PiggyBank,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Wallet,
 } from 'lucide-react';
-import { ANIOS_DISPONIBLES, MESES, TARJETAS_CREDITO } from '../constants/budget';
+import {
+  ANIOS_DISPONIBLES,
+  CATEGORIAS_PLATAFORMAS,
+  MESES,
+  TARJETAS_CREDITO,
+} from '../constants/budget';
 import type {
+  CuentaIngreso,
+  DisponibilidadIngreso,
   EstadoGasto,
+  IngresoMovimiento,
   MedioPago,
   MesNombre,
   Movimiento,
@@ -19,6 +30,7 @@ import type {
 } from '../types/budget';
 import { formatCOP, formatShortDateCO } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+import { MoveIncomeModal } from './MoveIncomeModal';
 
 interface SummaryTabProps {
   anio: number;
@@ -34,10 +46,17 @@ interface SummaryTabProps {
   onLoadFixedExpenses: () => Promise<void>;
   onMarkCardPaid: (medio: MedioPago, quincena: QuincenaFilter) => Promise<void>;
   onUpdateStatus: (mov: Movimiento, nextEstado: EstadoGasto) => Promise<void>;
+  onMoveIncome: (
+    income: IngresoMovimiento,
+    cuenta: CuentaIngreso,
+    disponibilidad: DisponibilidadIngreso
+  ) => Promise<void>;
+  onDeleteIncome: (income: IngresoMovimiento) => Promise<void>;
   onGoToSettings: () => void;
 }
 
 type StatusFilter = 'POR_PAGAR' | 'PENDIENTES' | 'PAGADOS' | 'TODOS';
+type IncomeFilter = 'TODOS' | 'DISPONIBLES' | 'CAJITAS' | 'PLATAFORMAS';
 
 const QUINCENA_CHIPS: ReadonlyArray<{ value: QuincenaFilter; label: string }> = [
   { value: 'ALL', label: 'Todo el mes' },
@@ -59,12 +78,16 @@ export function SummaryTab({
   onLoadFixedExpenses,
   onMarkCardPaid,
   onUpdateStatus,
+  onMoveIncome,
+  onDeleteIncome,
   onGoToSettings,
 }: SummaryTabProps) {
   const [quincenaFilter, setQuincenaFilter] = useState<QuincenaFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('POR_PAGAR');
+  const [incomeFilter, setIncomeFilter] = useState<IncomeFilter>('TODOS');
   const [busyRow, setBusyRow] = useState<number | null>(null);
   const [modalBusy, setModalBusy] = useState(false);
+  const [movingIncome, setMovingIncome] = useState<IngresoMovimiento | null>(null);
 
   const [confirmState, setConfirmState] = useState<
     | null
@@ -72,12 +95,82 @@ export function SummaryTab({
     | { kind: 'payCard'; medio: MedioPago; amount: number; count: number }
   >(null);
 
-  // Movimientos filtrados por la quincena activa
+  // Datos seguros de ingresos libres y cajitas (retrocompatible si el Apps Script aún no se actualiza)
+  const ingresosLibres = useMemo(() => {
+    if (!summary) return { q1: 0, q2: 0, otros: 0, total: 0 };
+    return summary.ingresosLibres ?? summary.ingresos;
+  }, [summary]);
+
+  const ahorroCajitas = useMemo(() => {
+    if (!summary?.ahorroCajitas) {
+      return {
+        q1: 0,
+        q2: 0,
+        otros: 0,
+        total: 0,
+        acumuladoTotal: 0,
+        acumuladoPorCuenta: [],
+      };
+    }
+    return summary.ahorroCajitas;
+  }, [summary]);
+
+  const disponibleParaGastar = useMemo(() => {
+    if (!summary) return { q1: 0, q2: 0, total: 0 };
+    return {
+      q1: summary.disponible.paraGastarQ1 ?? summary.disponible.q1,
+      q2: summary.disponible.paraGastarQ2 ?? summary.disponible.q2,
+      total: summary.disponible.paraGastarTotal ?? summary.disponible.total,
+    };
+  }, [summary]);
+
+  // Movimientos de gastos filtrados por quincena activa
   const movimientosQuincena = useMemo(() => {
     if (!summary) return [];
     if (quincenaFilter === 'ALL') return summary.movimientos;
     return summary.movimientos.filter((m) => m.quincena === quincenaFilter);
   }, [summary, quincenaFilter]);
+
+  // Movimientos de ingresos filtrados por quincena activa
+  const ingresosDetalleQuincena = useMemo(() => {
+    const list = summary?.ingresosDetalle ?? [];
+    if (quincenaFilter === 'ALL') return list;
+    return list.filter((inc) => inc.rubro === quincenaFilter);
+  }, [summary, quincenaFilter]);
+
+  const incomeCounts = useMemo(() => {
+    let disponibles = 0;
+    let cajitas = 0;
+    let plataformas = 0;
+    for (const inc of ingresosDetalleQuincena) {
+      if (inc.disponibilidad === 'Ahorro / Cajita / Bolsillo') cajitas++;
+      else disponibles++;
+      if ((CATEGORIAS_PLATAFORMAS as readonly string[]).includes(inc.categoria)) {
+        plataformas++;
+      }
+    }
+    return {
+      TODOS: ingresosDetalleQuincena.length,
+      DISPONIBLES: disponibles,
+      CAJITAS: cajitas,
+      PLATAFORMAS: plataformas,
+    };
+  }, [ingresosDetalleQuincena]);
+
+  const filteredIngresos = useMemo(() => {
+    return ingresosDetalleQuincena.filter((inc) => {
+      if (incomeFilter === 'DISPONIBLES') {
+        return inc.disponibilidad !== 'Ahorro / Cajita / Bolsillo';
+      }
+      if (incomeFilter === 'CAJITAS') {
+        return inc.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+      }
+      if (incomeFilter === 'PLATAFORMAS') {
+        return (CATEGORIAS_PLATAFORMAS as readonly string[]).includes(inc.categoria);
+      }
+      return true;
+    });
+  }, [ingresosDetalleQuincena, incomeFilter]);
 
   // KPIs de tarjetas y desglose por medio de pago (según quincena activa)
   const cardControl = useMemo(() => {
@@ -112,7 +205,6 @@ export function SummaryTab({
       }
     }
 
-    // Mostrar siempre las tarjetas de crédito y cualquier otro medio que tenga saldo Por Pagar
     const cards = Array.from(map.values()).filter(
       (item) =>
         (TARJETAS_CREDITO as readonly string[]).includes(item.medio) ||
@@ -122,7 +214,7 @@ export function SummaryTab({
     return { porPagarTotal, yaPagadoTotal, cards };
   }, [movimientosQuincena]);
 
-  // Contadores por estado para los chips de movimientos
+  // Contadores por estado para los chips de gastos
   const statusCounts = useMemo(() => {
     let porPagar = 0;
     let pendientes = 0;
@@ -157,11 +249,11 @@ export function SummaryTab({
         : 'Pagar mes';
 
   const usedPercent = useMemo(() => {
-    if (!summary || summary.ingresos.total <= 0) {
+    if (!summary || ingresosLibres.total <= 0) {
       return summary && summary.gastosQuincena.total > 0 ? 100 : 0;
     }
-    return Math.round((summary.gastosQuincena.total / summary.ingresos.total) * 100);
-  }, [summary]);
+    return Math.round((summary.gastosQuincena.total / ingresosLibres.total) * 100);
+  }, [summary, ingresosLibres.total]);
 
   const progressBarColor =
     usedPercent >= 100
@@ -193,6 +285,32 @@ export function SummaryTab({
       setBusyRow(null);
     }
   };
+
+  const handleMoveSubmit = async (
+    income: IngresoMovimiento,
+    cuenta: CuentaIngreso,
+    disponibilidad: DisponibilidadIngreso
+  ) => {
+    setModalBusy(true);
+    try {
+      await onMoveIncome(income, cuenta, disponibilidad);
+      setMovingIncome(null);
+    } finally {
+      setModalBusy(false);
+    }
+  };
+
+  const handleDeleteSubmit = async (income: IngresoMovimiento) => {
+    setModalBusy(true);
+    try {
+      await onDeleteIncome(income);
+      setMovingIncome(null);
+    } finally {
+      setModalBusy(false);
+    }
+  };
+
+  const cuentasMes = summary?.resumenCuentasMes ?? [];
 
   return (
     <div className="space-y-4">
@@ -291,14 +409,16 @@ export function SummaryTab({
             </p>
           )}
 
-          {/* Tarjeta Hero de Presupuesto */}
+          {/* Tarjeta Hero de Presupuesto: Disponible PARA GASTAR (solo cuentas libres) */}
           <section className="rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950/50 p-4 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-                  Disponible del Mes
+                  Disponible para gastar
                 </p>
-                <p className="text-[11px] text-slate-400">Ingresos - Gastos ({mes} {anio})</p>
+                <p className="text-[11px] text-slate-400">
+                  Ingresos libres - Gastos ({mes} {anio})
+                </p>
               </div>
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-bold ${
@@ -315,13 +435,13 @@ export function SummaryTab({
 
             <p
               className={`mt-2 text-3xl font-extrabold tracking-tight ${
-                summary.disponible.total < 0 ? 'text-rose-400' : 'text-slate-50'
+                disponibleParaGastar.total < 0 ? 'text-rose-400' : 'text-slate-50'
               }`}
             >
-              {formatCOP(summary.disponible.total)}
+              {formatCOP(disponibleParaGastar.total)}
             </p>
 
-            {/* Barra de progreso % usado */}
+            {/* Barra de progreso % usado sobre ingresos libres */}
             <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${progressBarColor}`}
@@ -329,16 +449,16 @@ export function SummaryTab({
               />
             </div>
 
-            {/* Totales Ingresos vs Gastos */}
-            <div className="mt-3 flex items-center justify-between text-xs">
+            {/* Totales Ingresos libres vs Cajitas vs Gastos */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-y-1 text-xs">
               <div>
-                <span className="text-slate-400">Ingresos: </span>
+                <span className="text-slate-400">Libres: </span>
                 <span className="font-semibold text-emerald-300">
-                  {formatCOP(summary.ingresos.total)}
+                  {formatCOP(ingresosLibres.total)}
                 </span>
-                {summary.ingresos.otros > 0 && (
-                  <span className="ml-1 text-[11px] text-slate-400">
-                    (Otros: {formatCOP(summary.ingresos.otros)})
+                {ahorroCajitas.total > 0 && (
+                  <span className="ml-1.5 rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                    +{formatCOP(ahorroCajitas.total)} cajitas
                   </span>
                 )}
               </div>
@@ -368,15 +488,15 @@ export function SummaryTab({
                 </p>
                 <p
                   className={`mt-1 text-lg font-bold ${
-                    summary.disponible.q1 < 0 ? 'text-rose-400' : 'text-slate-50'
+                    disponibleParaGastar.q1 < 0 ? 'text-rose-400' : 'text-slate-50'
                   }`}
                 >
-                  {formatCOP(summary.disponible.q1)}
+                  {formatCOP(disponibleParaGastar.q1)}
                 </p>
                 <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-400">
                   <p className="flex justify-between">
-                    <span>Ing:</span>
-                    <span className="text-emerald-300">{formatCOP(summary.ingresos.q1)}</span>
+                    <span>Libre:</span>
+                    <span className="text-emerald-300">{formatCOP(ingresosLibres.q1)}</span>
                   </p>
                   <p className="flex justify-between">
                     <span>Gas:</span>
@@ -401,15 +521,15 @@ export function SummaryTab({
                 </p>
                 <p
                   className={`mt-1 text-lg font-bold ${
-                    summary.disponible.q2 < 0 ? 'text-rose-400' : 'text-slate-50'
+                    disponibleParaGastar.q2 < 0 ? 'text-rose-400' : 'text-slate-50'
                   }`}
                 >
-                  {formatCOP(summary.disponible.q2)}
+                  {formatCOP(disponibleParaGastar.q2)}
                 </p>
                 <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-400">
                   <p className="flex justify-between">
-                    <span>Ing:</span>
-                    <span className="text-emerald-300">{formatCOP(summary.ingresos.q2)}</span>
+                    <span>Libre:</span>
+                    <span className="text-emerald-300">{formatCOP(ingresosLibres.q2)}</span>
                   </p>
                   <p className="flex justify-between">
                     <span>Gas:</span>
@@ -423,6 +543,112 @@ export function SummaryTab({
               <p className="mt-2.5 text-[11px] text-slate-400">
                 * Incluye {formatCOP(summary.gastosQuincena.sinQuincena)} en gastos sin quincena asignada.
               </p>
+            )}
+          </section>
+
+          {/* Tarjeta dedicada: Cajitas, Bolsillos y Ubicación de Ingresos */}
+          <section className="space-y-3 rounded-2xl border border-violet-500/25 bg-gradient-to-br from-slate-900 via-slate-900 to-violet-950/35 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                <PiggyBank className="h-4 w-4 text-violet-300" />
+                Cajitas, Bolsillos y Cuentas
+              </h2>
+              <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
+                {mes} {anio}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-violet-500/30 bg-violet-950/35 p-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-violet-300">
+                  Cajitas / Bolsillos ({mes})
+                </p>
+                <p className="mt-1 text-xl font-bold text-violet-200">
+                  {formatCOP(ahorroCajitas.total)}
+                </p>
+                {ahorroCajitas.acumuladoTotal > 0 && (
+                  <p className="mt-1 text-[10px] text-violet-300/80">
+                    Acumulado total: {formatCOP(ahorroCajitas.acumuladoTotal)}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-emerald-300">
+                  Ingresos Libres ({mes})
+                </p>
+                <p className="mt-1 text-xl font-bold text-emerald-200">
+                  {formatCOP(ingresosLibres.total)}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-400">
+                  Total mes: {formatCOP(summary.ingresos.total)}
+                </p>
+              </div>
+            </div>
+
+            {cuentasMes.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-400">
+                  Distribución por cuenta en {mes}:
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {cuentasMes.map((c) => {
+                    const isAhorro = c.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+                    return (
+                      <div
+                        key={`${c.cuenta}-${c.disponibilidad}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/75 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-slate-100">
+                            {c.cuenta}
+                          </p>
+                          <p
+                            className={`text-[10px] ${
+                              isAhorro ? 'text-violet-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            {isAhorro ? 'Cajita / Bolsillo' : 'Disponible'} · {c.count}{' '}
+                            {c.count === 1 ? 'mov.' : 'movs.'}
+                          </p>
+                        </div>
+                        <p
+                          className={`shrink-0 text-xs font-bold ${
+                            isAhorro ? 'text-violet-200' : 'text-emerald-200'
+                          }`}
+                        >
+                          {formatCOP(c.total)}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-dashed border-slate-800 bg-slate-950/50 p-3 text-xs text-slate-400">
+                {summary.ingresos.total > 0
+                  ? 'Este mes tiene ingresos globales en la hoja Ingresos. Al registrar tu próximo ingreso detallado aquí, se conservará ese saldo y podrás ver y mover cada peso entre Nequi, Nu, Cajitas y Bancolombia.'
+                  : 'Registra tus ingresos (nómina, Netflix, Disney+, Spotify...) en la pestaña Registrar para ver cuánto tienes en Nequi, Nu, Bancolombia y tus Cajitas/Bolsillos.'}
+              </p>
+            )}
+
+            {ahorroCajitas.acumuladoPorCuenta.length > 0 && (
+              <div className="border-t border-slate-800/80 pt-2.5">
+                <p className="text-[11px] font-medium text-violet-300/90">
+                  Acumulado histórico en Cajitas y Bolsillos:
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {ahorroCajitas.acumuladoPorCuenta.map((item) => (
+                    <span
+                      key={item.cuenta}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[11px] font-semibold text-violet-200"
+                    >
+                      <span>{item.cuenta}:</span>
+                      <span>{formatCOP(item.total)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
             )}
           </section>
 
@@ -463,7 +689,6 @@ export function SummaryTab({
               </span>
             </div>
 
-            {/* KPIs Por Pagar y Ya Pagado */}
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl border border-amber-500/25 bg-amber-950/25 p-3">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-amber-300">
@@ -483,7 +708,6 @@ export function SummaryTab({
               </div>
             </div>
 
-            {/* Lista por tarjeta */}
             <div className="space-y-2">
               {cardControl.cards.map((card) => (
                 <div
@@ -534,19 +758,126 @@ export function SummaryTab({
             </div>
           </section>
 
-          {/* Lista de Movimientos */}
+          {/* Detalle de Ingresos del Mes (con botón Mover cuenta / Cajita) */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                <ArrowUpCircle className="h-4 w-4 text-emerald-400" />
+                Detalle de Ingresos
+              </h2>
+              <span className="text-xs text-slate-400">
+                {filteredIngresos.length} mostrados
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'TODOS', label: 'Todos' },
+                  { id: 'DISPONIBLES', label: 'Libres' },
+                  { id: 'CAJITAS', label: 'Cajitas' },
+                  { id: 'PLATAFORMAS', label: 'Cuentas' },
+                ] as const
+              ).map((tab) => {
+                const active = incomeFilter === tab.id;
+                const count = incomeCounts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setIncomeFilter(tab.id)}
+                    className={`flex min-h-[42px] flex-col items-center justify-center rounded-xl border px-1.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span className="truncate">{tab.label}</span>
+                    <span className="text-[10px] opacity-80">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredIngresos.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-5 text-center text-xs text-slate-400">
+                No hay ingresos detallados en esta vista para {mes} {anio}.
+              </div>
+            ) : (
+              <ul className="space-y-2.5">
+                {filteredIngresos.map((inc) => {
+                  const isAhorro = inc.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+                  return (
+                    <li
+                      key={`${inc.rowNumber}-${inc.concepto}`}
+                      className="rounded-2xl border border-slate-800/90 bg-slate-900/85 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-slate-100">
+                              {inc.concepto}
+                            </p>
+                            <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              {inc.categoria}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {formatShortDateCO(inc.fecha)} · {inc.rubro}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                isAhorro
+                                  ? 'border-violet-500/35 bg-violet-500/15 text-violet-200'
+                                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
+                              }`}
+                            >
+                              {inc.cuenta}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {isAhorro ? 'En Cajita / Bolsillo' : 'Disponible para gastar'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <p className="text-base font-bold text-emerald-300">
+                            +{formatCOP(inc.valor)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex justify-end border-t border-slate-800/80 pt-2.5">
+                        <button
+                          type="button"
+                          disabled={!isOnline}
+                          onClick={() => setMovingIncome(inc)}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/15 px-3.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+                        >
+                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                          {isAhorro ? 'Mover / Liberar' : 'Mover a Cajita / Cuenta'}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* Lista de Movimientos de Gastos */}
           <section className="space-y-3">
             <div className="flex items-center justify-between px-1">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
                 <ListChecks className="h-4 w-4 text-teal-400" />
-                Movimientos
+                Movimientos de Gastos
               </h2>
               <span className="text-xs text-slate-400">
                 {filteredMovimientos.length} mostrados
               </span>
             </div>
 
-            {/* Chips filtro por estado */}
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
@@ -631,7 +962,6 @@ export function SummaryTab({
                         </div>
                       </div>
 
-                      {/* Botón contextual según estado */}
                       <div className="mt-3 flex justify-end border-t border-slate-800/80 pt-2.5">
                         {mov.estado === 'Cobrado (Por Pagar)' && (
                           <button
@@ -677,6 +1007,15 @@ export function SummaryTab({
           </section>
         </>
       )}
+
+      {/* Modal para mover o eliminar ingreso */}
+      <MoveIncomeModal
+        income={movingIncome}
+        busy={modalBusy}
+        onClose={() => !modalBusy && setMovingIncome(null)}
+        onMove={handleMoveSubmit}
+        onDelete={handleDeleteSubmit}
+      />
 
       {/* Modal de confirmación */}
       <ConfirmModal

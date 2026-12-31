@@ -5,8 +5,9 @@ Aplicación web progresiva (**PWA**, *mobile-first* y *offline-first*) para el c
 ## Características principales
 
 - **100% en español (Colombia):** Moneda COP sin decimales (`$1.250.000`) y fechas ISO (`YYYY-MM-DD`).
-- **Multi-año y quincenal (`2026`–`2030`):** Control de ingresos (`1ra Quincena`, `2da Quincena`, `Otros Ingresos`), gastos, cuotas diferidas y tarjetas (`PLATINUM BBVA`, `NU CRÉDITO`, `EFECTIVO / DÉBITO`, `OTRO`).
-- **Respeta fórmulas del Google Sheet:** Nunca sobrescribe `B` (`Año`) ni `C` (`Mes`) en `Registro_Gastos` (`ARRAYFORMULA`), y conserva `=SUM(C{fila}:E{fila})` y el cuadro resumen lateral (`H:I`) en `Ingresos`.
+- **Multi-año y quincenal (`2026`–`2030`):** Control de ingresos detallados (nómina y ventas de plataformas como Netflix, Disney Plus, Spotify, HBO Max), cuentas/cajitas (`Nequi`, `Cuenta Nu`, `Cajita de Ahorro Nu`, `Bancolombia Ahorros`, `Bolsillo Bancolombia`, `Efectivo`), gastos, cuotas diferidas y tarjetas (`PLATINUM BBVA`, `NU CRÉDITO`, `EFECTIVO / DÉBITO`, `OTRO`).
+- **Disponible para gastar vs. Cajitas y Bolsillos:** Separa automáticamente el dinero libre para gastar de lo guardado en Cajitas/Bolsillos, con botón rápido para mover ingresos entre cuentas/cajitas en cualquier momento.
+- **Respeta fórmulas del Google Sheet:** Nunca sobrescribe `B` (`Año`) ni `C` (`Mes`) en `Registro_Gastos` (`ARRAYFORMULA`), crea automáticamente la pestaña `Registro_Ingresos` (1 fila por ingreso) y sincroniza sus totales hacia `Ingresos` conservando `=SUM(C{fila}:E{fila})` y el cuadro resumen lateral (`H:I`).
 - **Offline-first:** Cola persistente en `localStorage`, banner de estado, sincronización automática al recuperar conexión y respaldo local en `.csv`.
 - **PWA instalable:** `manifest.json` (`standalone`, `portrait`), íconos `192x192`, `512x512` y `512x512 maskable`, y Service Worker que cachea el *app shell* excluyendo `script.google.com` y `googleusercontent.com`.
 - **Seguridad:** Ni el PIN secreto ni la URL del Web App se guardan en el código fuente; viven únicamente en el `localStorage` de tu dispositivo.

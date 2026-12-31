@@ -8,31 +8,41 @@ import {
   CreditCard,
   Layers,
   Minus,
+  PiggyBank,
   Plus,
   Send,
+  Tag,
   Wallet,
 } from 'lucide-react';
 import {
   ANIOS_DISPONIBLES,
-  CAMPOS_INGRESO,
   CATEGORIAS,
+  CATEGORIAS_INGRESO,
+  CATEGORIAS_PLATAFORMAS,
+  CUENTAS_AHORRO,
+  CUENTAS_LIBRES,
+  DISPONIBILIDADES_INGRESO,
   ESTADOS_GASTO,
   MEDIOS_PAGO,
   MESES,
   QUINCENAS,
+  RUBROS_INGRESO,
+  getDefaultDisponibilidadForCuenta,
   getSuggestedEstadoForMedio,
 } from '../constants/budget';
 import type {
   AddExpensePayload,
-  CampoIngreso,
+  AddIncomePayload,
   CategoriaGasto,
+  CategoriaIngreso,
+  CuentaIngreso,
+  DisponibilidadIngreso,
   EstadoGasto,
   LocalMovementItem,
   MedioPago,
   MesNombre,
-  ModoIngreso,
   Quincena,
-  SaveIncomePayload,
+  RubroIngreso,
 } from '../types/budget';
 import {
   addMonthsSafeISO,
@@ -51,7 +61,7 @@ interface RegisterTabProps {
   isConfigured: boolean;
   localHistory: LocalMovementItem[];
   onSubmitExpense: (payload: AddExpensePayload) => Promise<boolean>;
-  onSubmitIncome: (payload: SaveIncomePayload) => Promise<boolean>;
+  onSubmitIncome: (payload: AddIncomePayload) => Promise<boolean>;
   onGoToSettings: () => void;
 }
 
@@ -80,20 +90,55 @@ export function RegisterTab({
   const [programarFuturas, setProgramarFuturas] = useState<boolean>(true);
   const [estado, setEstado] = useState<EstadoGasto>(() => getSuggestedEstadoForMedio('NU CRÉDITO'));
 
-  // Estado formulario Ingreso
+  // Estado formulario Ingreso detallado
   const [valorIngreso, setValorIngreso] = useState<number>(0);
+  const [fechaIngreso, setFechaIngreso] = useState(initialDate);
   const [anioIngreso, setAnioIngreso] = useState<number>(() => getDefaultYear());
   const [mesIngreso, setMesIngreso] = useState<MesNombre>(() => getDefaultMonth());
-  const [campoIngreso, setCampoIngreso] = useState<CampoIngreso>(() =>
-    getQuincenaFromISO(initialDate) === '1ra Quincena' ? 'q1' : 'q2'
-  );
-  const [modoIngreso, setModoIngreso] = useState<ModoIngreso>('reemplazar');
+  const [categoriaIngreso, setCategoriaIngreso] = useState<CategoriaIngreso>('Netflix');
+  const [conceptoIngreso, setConceptoIngreso] = useState('');
+  const [rubroIngreso, setRubroIngreso] = useState<RubroIngreso>('Otros Ingresos');
+  const [cuentaIngreso, setCuentaIngreso] = useState<CuentaIngreso>('Nequi');
+  const [disponibilidadIngreso, setDisponibilidadIngreso] =
+    useState<DisponibilidadIngreso>('Disponible para gastar');
 
   const handleDateChange = (nextFecha: string) => {
     setFecha(nextFecha);
     if (/^\d{4}-\d{2}-\d{2}$/.test(nextFecha)) {
       setQuincena(getQuincenaFromISO(nextFecha));
     }
+  };
+
+  const handleIncomeDateChange = (nextFecha: string) => {
+    setFechaIngreso(nextFecha);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(nextFecha);
+    if (m) {
+      const y = Number.parseInt(m[1], 10);
+      const monthIdx = Number.parseInt(m[2], 10) - 1;
+      if ((ANIOS_DISPONIBLES as readonly number[]).includes(y)) {
+        setAnioIngreso(y);
+      }
+      if (MESES[monthIdx]) {
+        setMesIngreso(MESES[monthIdx]);
+      }
+      if (categoriaIngreso === 'Salario / Nómina') {
+        setRubroIngreso(getQuincenaFromISO(nextFecha));
+      }
+    }
+  };
+
+  const handleCategoriaIngresoChange = (nextCat: CategoriaIngreso) => {
+    setCategoriaIngreso(nextCat);
+    if (nextCat === 'Salario / Nómina') {
+      setRubroIngreso(getQuincenaFromISO(fechaIngreso));
+    } else {
+      setRubroIngreso('Otros Ingresos');
+    }
+  };
+
+  const handleCuentaIngresoChange = (nextCuenta: CuentaIngreso) => {
+    setCuentaIngreso(nextCuenta);
+    setDisponibilidadIngreso(getDefaultDisponibilidadForCuenta(nextCuenta));
   };
 
   const handleMedioChange = (nextMedio: MedioPago) => {
@@ -110,6 +155,16 @@ export function RegisterTab({
     if (totalCuotas <= 1 || !programarFuturas) return '';
     return addMonthsSafeISO(fecha, totalCuotas - 1);
   }, [fecha, totalCuotas, programarFuturas]);
+
+  const conceptoIngresoPlaceholder = useMemo(() => {
+    if ((CATEGORIAS_PLATAFORMAS as readonly string[]).includes(categoriaIngreso)) {
+      return `Ej. ${categoriaIngreso} - Nombre de tu amigo`;
+    }
+    if (categoriaIngreso === 'Salario / Nómina') {
+      return `Ej. Nómina ${rubroIngreso}`;
+    }
+    return 'Ej. Pago freelance, reembolso, venta extra...';
+  }, [categoriaIngreso, rubroIngreso]);
 
   const handleExpenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,20 +201,26 @@ export function RegisterTab({
   const handleIncomeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    if (valorIngreso <= 0) return;
+    const cleanConcepto = conceptoIngreso.trim();
+    if (valorIngreso <= 0 || !cleanConcepto || !fechaIngreso) return;
 
     setSubmitting(true);
     try {
       const ok = await onSubmitIncome({
+        fecha: fechaIngreso,
         anio: anioIngreso,
         mes: mesIngreso,
-        campo: campoIngreso,
-        modo: modoIngreso,
+        rubro: rubroIngreso,
+        categoria: categoriaIngreso,
+        concepto: cleanConcepto,
         valor: valorIngreso,
+        cuenta: cuentaIngreso,
+        disponibilidad: disponibilidadIngreso,
       });
 
       if (ok) {
         setValorIngreso(0);
+        setConceptoIngreso('');
       }
     } finally {
       setSubmitting(false);
@@ -463,7 +524,7 @@ export function RegisterTab({
           </button>
         </form>
       ) : (
-        /* Formulario Ingreso */
+        /* Formulario Ingreso Detallado (Concepto, Categoría/Plataforma, Cuenta y Disponibilidad) */
         <form
           onSubmit={handleIncomeSubmit}
           className="space-y-4 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-4 shadow-lg"
@@ -493,8 +554,175 @@ export function RegisterTab({
             </div>
           </div>
 
-          {/* Año y Mes */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Categoría / Plataforma (chips rápidos) */}
+          <div>
+            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <Tag className="h-3.5 w-3.5 text-emerald-400" />
+              Origen / Plataforma
+            </span>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {CATEGORIAS_INGRESO.map((cat) => {
+                const active = categoriaIngreso === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleCategoriaIngresoChange(cat)}
+                    className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Concepto */}
+          <div>
+            <label htmlFor="ingreso-concepto" className="block text-xs font-medium text-slate-300">
+              Concepto / Detalle
+            </label>
+            <input
+              id="ingreso-concepto"
+              type="text"
+              placeholder={conceptoIngresoPlaceholder}
+              value={conceptoIngreso}
+              onChange={(e) => setConceptoIngreso(e.target.value)}
+              maxLength={120}
+              required
+              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 text-sm text-slate-100 placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
+          </div>
+
+          {/* Rubro presupuestal */}
+          <div>
+            <span className="block text-xs font-medium text-slate-300">Rubro en presupuesto</span>
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
+              {RUBROS_INGRESO.map((r) => {
+                const active = rubroIngreso === r;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRubroIngreso(r)}
+                    className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Cuenta / Ubicación: Libres vs Cajitas/Bolsillos */}
+          <div className="space-y-2.5">
+            <div>
+              <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+                <Wallet className="h-3.5 w-3.5" />
+                ¿Dónde entró / está el dinero? (Cuentas libres)
+              </span>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {CUENTAS_LIBRES.map((c) => {
+                  const active = cuentaIngreso === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => handleCuentaIngresoChange(c)}
+                      className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-xs font-semibold leading-tight transition ${
+                        active
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <span className="flex items-center gap-1.5 text-xs font-medium text-violet-300">
+                <PiggyBank className="h-3.5 w-3.5" />
+                O directo a Cajita / Bolsillo (Ahorro)
+              </span>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {CUENTAS_AHORRO.map((c) => {
+                  const active = cuentaIngreso === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => handleCuentaIngresoChange(c)}
+                      className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-xs font-semibold leading-tight transition ${
+                        active
+                          ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                          : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Disponibilidad */}
+          <div>
+            <span className="block text-xs font-medium text-slate-300">
+              Disponibilidad para gastar
+            </span>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              {DISPONIBILIDADES_INGRESO.map((disp) => {
+                const active = disponibilidadIngreso === disp;
+                const isAhorro = disp === 'Ahorro / Cajita / Bolsillo';
+                return (
+                  <button
+                    key={disp}
+                    type="button"
+                    onClick={() => setDisponibilidadIngreso(disp)}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? isAhorro
+                          ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                          : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700/80 bg-slate-950 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    {isAhorro ? 'Ahorro / Cajita' : 'Disponible para gastar'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Fecha + Año y Mes presupuestal */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="col-span-3 sm:col-span-1">
+              <label htmlFor="ingreso-fecha" className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                <Calendar className="h-3.5 w-3.5 text-emerald-400" />
+                Fecha
+              </label>
+              <input
+                id="ingreso-fecha"
+                type="date"
+                value={fechaIngreso}
+                onChange={(e) => handleIncomeDateChange(e.target.value)}
+                required
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+
             <div>
               <label htmlFor="ingreso-anio" className="block text-xs font-medium text-slate-300">
                 Año
@@ -503,7 +731,7 @@ export function RegisterTab({
                 id="ingreso-anio"
                 value={anioIngreso}
                 onChange={(e) => setAnioIngreso(Number(e.target.value))}
-                className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
               >
                 {ANIOS_DISPONIBLES.map((a) => (
                   <option key={a} value={a} className="bg-slate-900">
@@ -513,15 +741,15 @@ export function RegisterTab({
               </select>
             </div>
 
-            <div>
+            <div className="col-span-2 sm:col-span-1">
               <label htmlFor="ingreso-mes" className="block text-xs font-medium text-slate-300">
-                Mes
+                Mes presupuesto
               </label>
               <select
                 id="ingreso-mes"
                 value={mesIngreso}
                 onChange={(e) => setMesIngreso(e.target.value as MesNombre)}
-                className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
               >
                 {MESES.map((m) => (
                   <option key={m} value={m} className="bg-slate-900">
@@ -532,65 +760,9 @@ export function RegisterTab({
             </div>
           </div>
 
-          {/* Chips Campo de Ingreso */}
-          <div>
-            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-              <Wallet className="h-3.5 w-3.5 text-emerald-400" />
-              Rubro de Ingreso
-            </span>
-            <div className="mt-1.5 grid grid-cols-3 gap-2">
-              {CAMPOS_INGRESO.map((c) => {
-                const active = campoIngreso === c.value;
-                return (
-                  <button
-                    key={c.value}
-                    type="button"
-                    onClick={() => setCampoIngreso(c.value)}
-                    className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition ${
-                      active
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                        : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    {c.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Modo reemplazar vs sumar */}
-          <div>
-            <span className="block text-xs font-medium text-slate-300">Modo de actualización</span>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setModoIngreso('reemplazar')}
-                className={`min-h-[46px] rounded-xl border px-3 text-xs font-semibold transition ${
-                  modoIngreso === 'reemplazar'
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                    : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                Establecer valor exacto
-              </button>
-              <button
-                type="button"
-                onClick={() => setModoIngreso('sumar')}
-                className={`min-h-[46px] rounded-xl border px-3 text-xs font-semibold transition ${
-                  modoIngreso === 'sumar'
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                    : 'border-slate-700/80 bg-slate-950 text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                Sumar a lo registrado
-              </button>
-            </div>
-          </div>
-
           <button
             type="submit"
-            disabled={submitting || valorIngreso <= 0}
+            disabled={submitting || valorIngreso <= 0 || !conceptoIngreso.trim()}
             className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/15 transition hover:bg-emerald-400 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
@@ -598,7 +770,7 @@ export function RegisterTab({
               ? 'Guardando...'
               : !isOnline
                 ? 'Guardar Ingreso en Cola Offline'
-                : `${modoIngreso === 'sumar' ? 'Sumar Ingreso' : 'Guardar Ingreso'} ${valorIngreso > 0 ? formatCOP(valorIngreso) : ''}`}
+                : `Registrar Ingreso ${valorIngreso > 0 ? formatCOP(valorIngreso) : ''}`}
           </button>
         </form>
       )}

@@ -1,4 +1,9 @@
-import type { LocalMovementItem, Movimiento, OfflineOperation } from '../types/budget';
+import type {
+  IngresoMovimiento,
+  LocalMovementItem,
+  Movimiento,
+  OfflineOperation,
+} from '../types/budget';
 
 function escapeCsvCell(value: string | number | undefined | null): string {
   const str = value == null ? '' : String(value);
@@ -12,18 +17,19 @@ export function exportBackupCSV(params: {
   localHistory: LocalMovementItem[];
   queue: OfflineOperation[];
   cachedMovements?: Movimiento[];
+  cachedIncomes?: IngresoMovimiento[];
 }): void {
   const headers = [
     'Origen',
     'TipoRegistro',
     'Fecha',
-    'Quincena',
-    'Medio',
+    'QuincenaORubro',
+    'MedioOCuenta',
     'Concepto',
     'ValorCOP',
     'Categoria',
     'Cuotas',
-    'Estado',
+    'EstadoODisponibilidad',
     'EstadoSync',
     'Detalle',
   ];
@@ -47,6 +53,22 @@ export function exportBackupCSV(params: {
         p.estado,
         'En cola',
         p.programarFuturas && p.totalCuotas > 1 ? `Programar ${p.totalCuotas} cuotas` : '',
+      ]);
+    } else if (op.type === 'addIncome') {
+      const p = op.payload;
+      rows.push([
+        'ColaOffline',
+        'Ingreso',
+        p.fecha,
+        p.rubro,
+        p.cuenta,
+        p.concepto,
+        String(p.valor),
+        p.categoria,
+        '',
+        p.disponibilidad,
+        'En cola',
+        `${p.mes} ${p.anio}`,
       ]);
     } else {
       const p = op.payload;
@@ -85,11 +107,31 @@ export function exportBackupCSV(params: {
     ]);
   }
 
-  // 3. Movimientos en caché del último resumen consultado
+  // 3. Ingresos detallados en caché del último resumen consultado
+  if (params.cachedIncomes && params.cachedIncomes.length > 0) {
+    for (const inc of params.cachedIncomes) {
+      rows.push([
+        'ResumenIngresosSheets',
+        'Ingreso',
+        inc.fecha,
+        inc.rubro,
+        inc.cuenta,
+        inc.concepto,
+        String(inc.valor),
+        inc.categoria,
+        '',
+        inc.disponibilidad,
+        'En Sheets',
+        `${inc.mes} ${inc.anio}`,
+      ]);
+    }
+  }
+
+  // 4. Movimientos de gastos en caché del último resumen consultado
   if (params.cachedMovements && params.cachedMovements.length > 0) {
     for (const m of params.cachedMovements) {
       rows.push([
-        'ResumenCacheSheets',
+        'ResumenGastosSheets',
         'Gasto',
         m.fecha,
         m.quincena,
@@ -109,7 +151,6 @@ export function exportBackupCSV(params: {
     .map((line) => line.map(escapeCsvCell).join(','))
     .join('\r\n');
 
-  // UTF-8 BOM para que Excel / Google Sheets abran tildes y ñ correctamente
   const blob = new Blob(['\uFEFF' + csvBody], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const stamp = new Date().toISOString().slice(0, 10);

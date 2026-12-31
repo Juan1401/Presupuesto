@@ -42,6 +42,32 @@ export type MesNombre =
 export type CampoIngreso = 'q1' | 'q2' | 'otros';
 export type ModoIngreso = 'reemplazar' | 'sumar';
 
+export type RubroIngreso = '1ra Quincena' | '2da Quincena' | 'Otros Ingresos';
+
+export type CategoriaIngreso =
+  | 'Salario / Nómina'
+  | 'Netflix'
+  | 'Disney Plus'
+  | 'Spotify'
+  | 'HBO Max'
+  | 'Otra Plataforma'
+  | 'Freelance / Extra'
+  | 'Reembolso'
+  | 'Otros';
+
+export type CuentaIngreso =
+  | 'Nequi'
+  | 'Cuenta Nu (Disponible)'
+  | 'Cajita de Ahorro Nu'
+  | 'Bancolombia Ahorros (Disponible)'
+  | 'Bolsillo Bancolombia'
+  | 'Efectivo'
+  | 'Sin asignar';
+
+export type DisponibilidadIngreso =
+  | 'Disponible para gastar'
+  | 'Ahorro / Cajita / Bolsillo';
+
 export type AppTab = 'register' | 'summary' | 'settings';
 
 export interface AppSettings {
@@ -56,6 +82,41 @@ export interface IngresosMes {
   total: number;
 }
 
+export interface ResumenCuentaIngreso {
+  cuenta: CuentaIngreso | string;
+  disponibilidad: DisponibilidadIngreso;
+  total: number;
+  count: number;
+}
+
+export interface AhorroCuentaAcumulado {
+  cuenta: CuentaIngreso | string;
+  total: number;
+  count: number;
+}
+
+export interface AhorroCajitasResumen {
+  q1: number;
+  q2: number;
+  otros: number;
+  total: number;
+  acumuladoTotal: number;
+  acumuladoPorCuenta: AhorroCuentaAcumulado[];
+}
+
+export interface IngresoMovimiento {
+  rowNumber: number;
+  fecha: string;
+  anio: number;
+  mes: MesNombre;
+  rubro: RubroIngreso;
+  categoria: CategoriaIngreso | string;
+  concepto: string;
+  valor: number;
+  cuenta: CuentaIngreso | string;
+  disponibilidad: DisponibilidadIngreso;
+}
+
 export interface GastosQuincena {
   q1: number;
   q2: number;
@@ -67,6 +128,9 @@ export interface DisponibleMes {
   q1: number;
   q2: number;
   total: number;
+  paraGastarQ1?: number;
+  paraGastarQ2?: number;
+  paraGastarTotal?: number;
 }
 
 export interface Movimiento {
@@ -87,6 +151,10 @@ export interface SummaryResponse {
   anio: number;
   mes: MesNombre;
   ingresos: IngresosMes;
+  ingresosLibres?: IngresosMes;
+  ahorroCajitas?: AhorroCajitasResumen;
+  resumenCuentasMes?: ResumenCuentaIngreso[];
+  ingresosDetalle?: IngresoMovimiento[];
   gastosQuincena: GastosQuincena;
   disponible: DisponibleMes;
   movimientos: Movimiento[];
@@ -96,6 +164,7 @@ export interface SummaryResponse {
 export interface PingResponse {
   ok: true;
   sheetTitle: string;
+  hasIncomeLog?: boolean;
   message: string;
 }
 
@@ -109,6 +178,30 @@ export interface AddExpensePayload {
   totalCuotas: number;
   programarFuturas: boolean;
   estado: EstadoGasto;
+}
+
+export interface AddIncomePayload {
+  fecha: string;
+  anio: number;
+  mes: MesNombre;
+  rubro: RubroIngreso;
+  categoria: CategoriaIngreso;
+  concepto: string;
+  valor: number;
+  cuenta: CuentaIngreso;
+  disponibilidad: DisponibilidadIngreso;
+}
+
+export interface MoveIncomePayload {
+  rowNumber: number;
+  concepto: string;
+  cuenta: CuentaIngreso;
+  disponibilidad: DisponibilidadIngreso;
+}
+
+export interface DeleteIncomePayload {
+  rowNumber: number;
+  concepto: string;
 }
 
 export interface SaveIncomePayload {
@@ -143,6 +236,12 @@ export type OfflineOperation =
       type: 'add';
       createdAt: string;
       payload: AddExpensePayload;
+    }
+  | {
+      id: string;
+      type: 'addIncome';
+      createdAt: string;
+      payload: AddIncomePayload;
     }
   | {
       id: string;

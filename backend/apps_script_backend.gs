@@ -4,8 +4,10 @@
  * INSTRUCCIONES DE DESPLIEGUE:
  * 1. Abre tu libro de Google Sheets -> Extensiones -> Apps Script.
  * 2. Pega todo este archivo en Código.gs (reemplazando el contenido anterior).
- * 3. Cambia API_TOKEN por un PIN secreto personal (ej. "mi-pin-seguro-2027").
- * 4. Clic en "Implementar" -> "Nueva implementación" -> tipo "Aplicación web".
+ * 3. Cambia API_TOKEN por un PIN secreto personal (ej. "Presupuesto2027#Juan").
+ * 4. Clic en "Implementar" -> "Nueva implementación" (o "Administrar implementaciones" ->
+ *    Editar -> "Nueva versión" si ya lo habías implementado antes):
+ *    - Tipo: "Aplicación web"
  *    - Ejecutar como: "Yo"
  *    - Quién tiene acceso: "Cualquier usuario"
  * 5. Copia la URL terminada en /exec y configúrala junto con tu PIN en la pestaña Ajustes de la PWA.
@@ -14,12 +16,15 @@
  * - Este archivo NO debe incluirse en el bundle público de Vite ni contener tu PIN real en Git.
  * - En Registro_Gastos las columnas B (Año) y C (Mes) contienen fórmulas ARRAYFORMULA en B2 y C2:
  *   este script NUNCA escribe en B ni en C.
+ * - La pestaña Registro_Ingresos se crea automáticamente al registrar el primer ingreso detallado
+ *   y sincroniza los totales mensuales hacia la pestaña Ingresos (respetando Dashboard Anual y Control Mensual).
  */
 
 var API_TOKEN = "REEMPLAZAR-CON-TU-PIN";
 
 var SHEET_GASTOS = "Registro_Gastos";
 var SHEET_INGRESOS = "Ingresos";
+var SHEET_REGISTRO_INGRESOS = "Registro_Ingresos";
 var SHEET_CONFIG = "Configuración";
 
 var MESES = [
@@ -64,6 +69,40 @@ var CATEGORIAS = [
 var TIPOS = ["Fijo", "Variable", "Cuota (Diferido)"];
 
 var ESTADOS = ["Pendiente", "Cobrado (Por Pagar)", "Pagado"];
+
+var RUBROS_INGRESO = ["1ra Quincena", "2da Quincena", "Otros Ingresos"];
+
+var CATEGORIAS_INGRESO = [
+  "Salario / Nómina",
+  "Netflix",
+  "Disney Plus",
+  "Spotify",
+  "HBO Max",
+  "Otra Plataforma",
+  "Freelance / Extra",
+  "Reembolso",
+  "Otros"
+];
+
+var CUENTAS_INGRESO = [
+  "Nequi",
+  "Cuenta Nu (Disponible)",
+  "Cajita de Ahorro Nu",
+  "Bancolombia Ahorros (Disponible)",
+  "Bolsillo Bancolombia",
+  "Efectivo",
+  "Sin asignar"
+];
+
+var CUENTAS_AHORRO = [
+  "Cajita de Ahorro Nu",
+  "Bolsillo Bancolombia"
+];
+
+var DISPONIBILIDADES_INGRESO = [
+  "Disponible para gastar",
+  "Ahorro / Cajita / Bolsillo"
+];
 
 /* ============================================================================
  * ENTRYPOINTS HTTP (doGet / doPost)
@@ -132,6 +171,15 @@ function doPost(e) {
       case "add":
         result = handleAddExpense_(body);
         break;
+      case "addIncome":
+        result = handleAddIncome_(body);
+        break;
+      case "moveIncome":
+        result = handleMoveIncome_(body);
+        break;
+      case "deleteIncome":
+        result = handleDeleteIncome_(body);
+        break;
       case "saveIncome":
         result = handleSaveIncome_(body);
         break;
@@ -187,9 +235,12 @@ function handlePing_() {
     };
   }
 
+  var hasIncomeLog = Boolean(ss.getSheetByName(SHEET_REGISTRO_INGRESOS));
+
   return {
     ok: true,
     sheetTitle: ss.getName(),
+    hasIncomeLog: hasIncomeLog,
     message: "Conexión exitosa con \"" + ss.getName() + "\". Todas las pestañas requeridas están disponibles."
   };
 }
@@ -210,10 +261,19 @@ function handleSummary_(anioParam, mesParam) {
   var sheetIngresos = getRequiredSheet_(ss, SHEET_INGRESOS);
   var sheetGastos = getRequiredSheet_(ss, SHEET_GASTOS);
 
-  // 1. Leer ingresos del año + mes
+  // 1. Leer totales de ingresos del año + mes (fuente compatible con Dashboard Anual)
   var ingresos = readIncomeForMonth_(sheetIngresos, anio, mes);
 
-  // 2. Leer gastos del año + mes
+  // 2. Leer detalle de Registro_Ingresos (si existe) + totales en Cajitas/Bolsillos y por cuenta
+  var incomeDetails = readIncomeLogSummary_(ss, tz, anio, mes);
+
+  // Calcular ingresos libres para gastar (excluyendo lo guardado en Cajitas/Bolsillos)
+  var ingresosLibresQ1 = ingresos.q1 - incomeDetails.ahorroMes.q1;
+  var ingresosLibresQ2 = ingresos.q2 - incomeDetails.ahorroMes.q2;
+  var ingresosLibresOtros = ingresos.otros - incomeDetails.ahorroMes.otros;
+  var ingresosLibresTotal = ingresos.total - incomeDetails.ahorroMes.total;
+
+  // 3. Leer gastos del año + mes
   var lastRowA = getLastUsedRowInColumnA_(sheetGastos);
   var movimientos = [];
   var gastosQ1 = 0;
@@ -288,7 +348,6 @@ function handleSummary_(anioParam, mesParam) {
     }
   }
 
-  // Ordenar movimientos por fecha descendente (y fila descendente en empate)
   movimientos.sort(function (a, b) {
     if (a.fecha !== b.fecha) {
       return a.fecha < b.fecha ? 1 : -1;
@@ -303,6 +362,22 @@ function handleSummary_(anioParam, mesParam) {
     anio: anio,
     mes: mes,
     ingresos: ingresos,
+    ingresosLibres: {
+      q1: ingresosLibresQ1,
+      q2: ingresosLibresQ2,
+      otros: ingresosLibresOtros,
+      total: ingresosLibresTotal
+    },
+    ahorroCajitas: {
+      q1: incomeDetails.ahorroMes.q1,
+      q2: incomeDetails.ahorroMes.q2,
+      otros: incomeDetails.ahorroMes.otros,
+      total: incomeDetails.ahorroMes.total,
+      acumuladoTotal: incomeDetails.acumuladoAhorroTotal,
+      acumuladoPorCuenta: incomeDetails.acumuladoAhorroPorCuenta
+    },
+    resumenCuentasMes: incomeDetails.resumenCuentasMes,
+    ingresosDetalle: incomeDetails.movimientos,
     gastosQuincena: {
       q1: gastosQ1,
       q2: gastosQ2,
@@ -312,7 +387,10 @@ function handleSummary_(anioParam, mesParam) {
     disponible: {
       q1: ingresos.q1 - gastosQ1,
       q2: ingresos.q2 - gastosQ2,
-      total: ingresos.total - gastosTotal
+      total: ingresos.total - gastosTotal,
+      paraGastarQ1: ingresosLibresQ1 - gastosQ1,
+      paraGastarQ2: ingresosLibresQ2 - gastosQ2,
+      paraGastarTotal: ingresosLibresTotal - gastosTotal
     },
     movimientos: movimientos,
     fijosCargados: fijosCargados
@@ -441,6 +519,206 @@ function handleAddExpense_(body) {
   };
 }
 
+/**
+ * Registra un ingreso detallado en Registro_Ingresos y sincroniza los totales en la pestaña Ingresos.
+ * Preserva automáticamente cualquier saldo previo que ya existiera en la pestaña Ingresos.
+ */
+function handleAddIncome_(body) {
+  var fechaStr = normalizeText_(body.fecha);
+  var parsedDate = parseISODate_(fechaStr);
+  if (!parsedDate) {
+    return { ok: false, error: "Fecha inválida. Debe tener formato YYYY-MM-DD." };
+  }
+
+  var anio = parseInt(body.anio, 10) || parsedDate.year;
+  var mes = canonicalMonth_(body.mes) || MESES[parsedDate.month - 1];
+  if (!anio || anio < 2020 || anio > 2100) {
+    return { ok: false, error: "Año inválido." };
+  }
+  if (!mes) {
+    return { ok: false, error: "Mes inválido." };
+  }
+
+  var rubro = normalizeRubroIngreso_(body.rubro);
+  if (!rubro) {
+    return { ok: false, error: "Rubro inválido (usa 1ra Quincena, 2da Quincena u Otros Ingresos)." };
+  }
+
+  var categoria = normalizeText_(body.categoria) || "Otros";
+  if (CATEGORIAS_INGRESO.indexOf(categoria) === -1) {
+    categoria = "Otros";
+  }
+
+  var concepto = normalizeText_(body.concepto);
+  if (!concepto) {
+    return { ok: false, error: "El concepto del ingreso es obligatorio." };
+  }
+
+  var valor = toIntegerCOP_(body.valor);
+  if (isNaN(valor) || valor <= 0) {
+    return { ok: false, error: "El valor en COP debe ser mayor a 0." };
+  }
+
+  var cuenta = normalizeText_(body.cuenta) || "Nequi";
+  if (CUENTAS_INGRESO.indexOf(cuenta) === -1) {
+    return { ok: false, error: "Cuenta / ubicación inválida: " + cuenta };
+  }
+
+  var defaultDisp = defaultDisponibilidadForCuenta_(cuenta);
+  var dispReq = normalizeText_(body.disponibilidad);
+  var disponibilidad = (DISPONIBILIDADES_INGRESO.indexOf(dispReq) !== -1) ? dispReq : defaultDisp;
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetIngresos = getRequiredSheet_(ss, SHEET_INGRESOS);
+  var sheetLog = ensureIncomeLogSheet_(ss);
+
+  // Preservar cualquier saldo previo que existiera en la hoja Ingresos antes de usar Registro_Ingresos
+  var migratedPrior = migrateLegacyIncomeIfNeeded_(sheetIngresos, sheetLog, anio, mes, rubro);
+
+  var nextRow = Math.max(2, getLastUsedRowInColumnA_(sheetLog) + 1);
+  var dateObj = new Date(parsedDate.year, parsedDate.month - 1, parsedDate.day);
+
+  writeIncomeLogRow_(
+    sheetLog,
+    nextRow,
+    dateObj,
+    anio,
+    mes,
+    rubro,
+    categoria,
+    concepto,
+    valor,
+    cuenta,
+    disponibilidad
+  );
+
+  // Sincronizar totales del mes en la pestaña Ingresos (mantiene Dashboard Anual y Control Mensual)
+  var synced = syncIncomeSummaryRow_(sheetIngresos, sheetLog, anio, mes);
+
+  return {
+    ok: true,
+    rowNumber: nextRow,
+    anio: anio,
+    mes: mes,
+    migratedPrior: migratedPrior,
+    ingresos: synced,
+    message: "Ingreso \"" + concepto + "\" registrado en " + cuenta + "."
+  };
+}
+
+/**
+ * Mueve un ingreso existente entre cuentas/cajitas/bolsillos y actualiza su disponibilidad.
+ */
+function handleMoveIncome_(body) {
+  var rowNumber = parseInt(body.rowNumber, 10);
+  var concepto = normalizeText_(body.concepto);
+  var cuenta = normalizeText_(body.cuenta);
+
+  if (!rowNumber || isNaN(rowNumber) || rowNumber < 2) {
+    return { ok: false, error: "Número de fila inválido." };
+  }
+  if (!concepto) {
+    return { ok: false, error: "El concepto es obligatorio para validar la fila." };
+  }
+  if (CUENTAS_INGRESO.indexOf(cuenta) === -1) {
+    return { ok: false, error: "Cuenta destino inválida: " + cuenta };
+  }
+
+  var dispReq = normalizeText_(body.disponibilidad);
+  var disponibilidad = (DISPONIBILIDADES_INGRESO.indexOf(dispReq) !== -1)
+    ? dispReq
+    : defaultDisponibilidadForCuenta_(cuenta);
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetLog = ss.getSheetByName(SHEET_REGISTRO_INGRESOS);
+  if (!sheetLog) {
+    return { ok: false, error: "No existe la pestaña Registro_Ingresos todavía." };
+  }
+
+  var lastRowA = getLastUsedRowInColumnA_(sheetLog);
+  if (rowNumber > lastRowA) {
+    return { ok: false, error: "La fila " + rowNumber + " no existe. Actualiza el resumen." };
+  }
+
+  var sheetConcepto = normalizeText_(sheetLog.getRange(rowNumber, 6).getValue());
+  if (sheetConcepto !== concepto) {
+    return {
+      ok: false,
+      error: "El concepto de la fila " + rowNumber + " no coincide (\"" + sheetConcepto + "\" vs \"" + concepto + "\"). Actualiza el resumen e intenta de nuevo."
+    };
+  }
+
+  sheetLog.getRange(rowNumber, 8, 1, 2).setValues([[cuenta, disponibilidad]]);
+
+  return {
+    ok: true,
+    rowNumber: rowNumber,
+    concepto: concepto,
+    cuenta: cuenta,
+    disponibilidad: disponibilidad,
+    message: "\"" + concepto + "\" movido a " + cuenta + " (" + disponibilidad + ")."
+  };
+}
+
+/**
+ * Elimina un movimiento de Registro_Ingresos (validando el concepto) y recalcula la hoja Ingresos.
+ */
+function handleDeleteIncome_(body) {
+  var rowNumber = parseInt(body.rowNumber, 10);
+  var concepto = normalizeText_(body.concepto);
+
+  if (!rowNumber || isNaN(rowNumber) || rowNumber < 2) {
+    return { ok: false, error: "Número de fila inválido." };
+  }
+  if (!concepto) {
+    return { ok: false, error: "El concepto es obligatorio para validar la eliminación." };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetIngresos = getRequiredSheet_(ss, SHEET_INGRESOS);
+  var sheetLog = ss.getSheetByName(SHEET_REGISTRO_INGRESOS);
+  if (!sheetLog) {
+    return { ok: false, error: "No existe la pestaña Registro_Ingresos." };
+  }
+
+  var lastRowA = getLastUsedRowInColumnA_(sheetLog);
+  if (rowNumber > lastRowA) {
+    return { ok: false, error: "La fila " + rowNumber + " no existe. Actualiza el resumen." };
+  }
+
+  var rowVals = sheetLog.getRange(rowNumber, 1, 1, 9).getValues()[0];
+  var sheetConcepto = normalizeText_(rowVals[5]);
+  if (sheetConcepto !== concepto) {
+    return {
+      ok: false,
+      error: "El concepto de la fila no coincide (\"" + sheetConcepto + "\" vs \"" + concepto + "\"). Actualiza el resumen."
+    };
+  }
+
+  var anio = parseInt(rowVals[1], 10);
+  var mes = canonicalMonth_(rowVals[2]);
+  var deletedRubro = normalizeRubroIngreso_(rowVals[3]);
+
+  sheetLog.deleteRow(rowNumber);
+
+  var synced = null;
+  if (anio && mes) {
+    synced = syncIncomeSummaryRow_(sheetIngresos, sheetLog, anio, mes, deletedRubro);
+  }
+
+  return {
+    ok: true,
+    anio: anio,
+    mes: mes,
+    ingresos: synced,
+    message: "Ingreso \"" + concepto + "\" eliminado y totales actualizados."
+  };
+}
+
+/**
+ * Endpoint legado mantenido por compatibilidad con colas offline previas.
+ * Si se llama con campo/modo/valor actualiza la hoja Ingresos directamente.
+ */
 function handleSaveIncome_(body) {
   var anio = parseInt(body.anio, 10);
   var mes = canonicalMonth_(body.mes);
@@ -469,43 +747,14 @@ function handleSaveIncome_(body) {
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = getRequiredSheet_(ss, SHEET_INGRESOS);
-  var lastRowA = getLastUsedRowInColumnA_(sheet);
-  var foundRow = -1;
+  var found = findOrCreateIncomeSummaryRow_(sheet, anio, mes);
 
-  if (lastRowA >= 2) {
-    var data = sheet.getRange(2, 1, lastRowA - 1, 5).getValues();
-    for (var i = 0; i < data.length; i++) {
-      var rAnio = parseInt(data[i][0], 10);
-      var rMes = canonicalMonth_(data[i][1]);
-      if (rAnio === anio && rMes === mes) {
-        foundRow = i + 2;
-        break;
-      }
-    }
-  }
-
-  var createdRow = false;
-  if (foundRow === -1) {
-    foundRow = Math.max(2, lastRowA + 1);
-    createdRow = true;
-    sheet.getRange(foundRow, 1, 1, 5).setValues([[anio, mes, 0, 0, 0]]);
-    sheet.getRange(foundRow, 6).setFormula("=SUM(C" + foundRow + ":E" + foundRow + ")");
-    sheet.getRange(foundRow, 1).setNumberFormat("0");
-    sheet.getRange(foundRow, 3, 1, 4).setNumberFormat("$#,##0");
-  }
-
-  var currentVal = toIntegerCOP_(sheet.getRange(foundRow, targetCol).getValue());
+  var currentVal = toIntegerCOP_(sheet.getRange(found.rowNumber, targetCol).getValue());
   var newVal = (modo === "sumar") ? (currentVal + valor) : valor;
 
-  sheet.getRange(foundRow, targetCol).setValue(newVal).setNumberFormat("$#,##0");
+  sheet.getRange(found.rowNumber, targetCol).setValue(newVal).setNumberFormat("$#,##0");
 
-  // Asegurar que la columna F mantenga la fórmula de suma
-  var formulaF = sheet.getRange(foundRow, 6).getFormula();
-  if (!formulaF) {
-    sheet.getRange(foundRow, 6).setFormula("=SUM(C" + foundRow + ":E" + foundRow + ")").setNumberFormat("$#,##0");
-  }
-
-  var updatedValues = sheet.getRange(foundRow, 3, 1, 3).getValues()[0];
+  var updatedValues = sheet.getRange(found.rowNumber, 3, 1, 3).getValues()[0];
   var q1 = toIntegerCOP_(updatedValues[0]);
   var q2 = toIntegerCOP_(updatedValues[1]);
   var otros = toIntegerCOP_(updatedValues[2]);
@@ -514,8 +763,8 @@ function handleSaveIncome_(body) {
     ok: true,
     anio: anio,
     mes: mes,
-    rowNumber: foundRow,
-    createdRow: createdRow,
+    rowNumber: found.rowNumber,
+    createdRow: found.createdRow,
     ingresos: {
       q1: q1,
       q2: q2,
@@ -663,7 +912,6 @@ function handleLoadFixedExpenses_(body) {
   var sheetConfig = getRequiredSheet_(ss, SHEET_CONFIG);
   var sheetGastos = getRequiredSheet_(ss, SHEET_GASTOS);
 
-  // 1. Localizar dinámicamente la tabla Plantilla de Gastos Fijos Mensuales
   var cfgLastRow = sheetConfig.getLastRow();
   if (cfgLastRow < 2) {
     return { ok: false, error: "La pestaña Configuración está vacía." };
@@ -731,7 +979,6 @@ function handleLoadFixedExpenses_(body) {
     return { ok: false, error: "La plantilla de gastos fijos no tiene filas para cargar." };
   }
 
-  // 2. Detectar conceptos fijos ya existentes en ese año + mes
   var existingFixed = {};
   var lastRowA = getLastUsedRowInColumnA_(sheetGastos);
 
@@ -762,7 +1009,6 @@ function handleLoadFixedExpenses_(body) {
     }
   }
 
-  // 3. Insertar solo los gastos fijos que no existan aún
   var maxDay = daysInMonth_(anio, monthIndex);
   var nextRow = Math.max(2, lastRowA + 1);
   var insertedCount = 0;
@@ -812,7 +1058,344 @@ function handleLoadFixedExpenses_(body) {
 }
 
 /* ============================================================================
- * UTILIDADES INTERNAS
+ * UTILIDADES DE REGISTRO_INGRESOS Y SINCRONIZACIÓN CON INGRESOS
+ * ========================================================================== */
+
+function ensureIncomeLogSheet_(ss) {
+  var sheet = ss.getSheetByName(SHEET_REGISTRO_INGRESOS);
+  if (sheet) {
+    return sheet;
+  }
+
+  sheet = ss.insertSheet(SHEET_REGISTRO_INGRESOS);
+  var headers = [[
+    "Fecha",
+    "Año",
+    "Mes",
+    "Rubro",
+    "Categoría",
+    "Concepto",
+    "Valor (COP)",
+    "Cuenta / Ubicación",
+    "Disponibilidad"
+  ]];
+
+  sheet.getRange(1, 1, 1, 9)
+    .setValues(headers)
+    .setFontWeight("bold")
+    .setBackground("#006A62")
+    .setFontColor("#FFFFFF");
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function writeIncomeLogRow_(sheet, rowNumber, dateObj, anio, mes, rubro, categoria, concepto, valor, cuenta, disponibilidad) {
+  sheet.getRange(rowNumber, 1, 1, 9).setValues([[
+    dateObj,
+    anio,
+    mes,
+    rubro,
+    categoria,
+    concepto,
+    valor,
+    cuenta,
+    disponibilidad
+  ]]);
+
+  sheet.getRange(rowNumber, 1).setNumberFormat("yyyy-mm-dd");
+  sheet.getRange(rowNumber, 2).setNumberFormat("0");
+  sheet.getRange(rowNumber, 7).setNumberFormat("$#,##0");
+}
+
+function findOrCreateIncomeSummaryRow_(sheetIngresos, anio, mes) {
+  var lastRowA = getLastUsedRowInColumnA_(sheetIngresos);
+  if (lastRowA >= 2) {
+    var data = sheetIngresos.getRange(2, 1, lastRowA - 1, 5).getValues();
+    for (var i = 0; i < data.length; i++) {
+      var rAnio = parseInt(data[i][0], 10);
+      var rMes = canonicalMonth_(data[i][1]);
+      if (rAnio === anio && rMes === mes) {
+        var foundRow = i + 2;
+        if (!sheetIngresos.getRange(foundRow, 6).getFormula()) {
+          sheetIngresos.getRange(foundRow, 6)
+            .setFormula("=SUM(C" + foundRow + ":E" + foundRow + ")")
+            .setNumberFormat("$#,##0");
+        }
+        return { rowNumber: foundRow, createdRow: false };
+      }
+    }
+  }
+
+  var newRow = Math.max(2, lastRowA + 1);
+  sheetIngresos.getRange(newRow, 1, 1, 5).setValues([[anio, mes, 0, 0, 0]]);
+  sheetIngresos.getRange(newRow, 6).setFormula("=SUM(C" + newRow + ":E" + newRow + ")");
+  sheetIngresos.getRange(newRow, 1).setNumberFormat("0");
+  sheetIngresos.getRange(newRow, 3, 1, 4).setNumberFormat("$#,##0");
+  return { rowNumber: newRow, createdRow: true };
+}
+
+/**
+ * Si la hoja Ingresos ya tenía un saldo en (anio, mes, rubro) pero Registro_Ingresos aún no tiene
+ * filas para ese rubro, crea un registro "Saldo previo en hoja Ingresos" para no perder ese monto.
+ */
+function migrateLegacyIncomeIfNeeded_(sheetIngresos, sheetLog, anio, mes, rubro) {
+  var currentSummary = readIncomeForMonth_(sheetIngresos, anio, mes);
+  var existingSummaryAmount = rubro === "1ra Quincena"
+    ? currentSummary.q1
+    : rubro === "2da Quincena"
+      ? currentSummary.q2
+      : currentSummary.otros;
+
+  if (existingSummaryAmount <= 0) {
+    return false;
+  }
+
+  var lastRowLog = getLastUsedRowInColumnA_(sheetLog);
+  if (lastRowLog >= 2) {
+    var rows = sheetLog.getRange(2, 1, lastRowLog - 1, 4).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var rAnio = parseInt(rows[i][1], 10);
+      var rMes = canonicalMonth_(rows[i][2]);
+      var rRubro = normalizeRubroIngreso_(rows[i][3]);
+      if (rAnio === anio && rMes === mes && rRubro === rubro) {
+        // Ya hay registros detallados para este rubro en este mes
+        return false;
+      }
+    }
+  }
+
+  var monthIdx = MESES.indexOf(mes);
+  var refDay = rubro === "2da Quincena" ? 16 : 1;
+  var refDate = new Date(anio, monthIdx >= 0 ? monthIdx : 0, refDay);
+  var nextRow = Math.max(2, lastRowLog + 1);
+  var cat = rubro === "Otros Ingresos" ? "Otros" : "Salario / Nómina";
+
+  writeIncomeLogRow_(
+    sheetLog,
+    nextRow,
+    refDate,
+    anio,
+    mes,
+    rubro,
+    cat,
+    "Saldo previo en hoja Ingresos (" + rubro + ")",
+    existingSummaryAmount,
+    "Sin asignar",
+    "Disponible para gastar"
+  );
+
+  return true;
+}
+
+/**
+ * Recalcula las columnas C/D/E de la pestaña Ingresos para (anio, mes) a partir de Registro_Ingresos.
+ * Si un rubro tiene filas en Registro_Ingresos (o corresponde a un rubro recién eliminado), usa su suma exacta;
+ * si nunca ha usado Registro_Ingresos, conserva intacto su saldo previo en la hoja Ingresos.
+ */
+function syncIncomeSummaryRow_(sheetIngresos, sheetLog, anio, mes, forceRubro) {
+  var found = findOrCreateIncomeSummaryRow_(sheetIngresos, anio, mes);
+  var current = readIncomeForMonth_(sheetIngresos, anio, mes);
+
+  var hasRubro = { q1: false, q2: false, otros: false };
+  var sums = { q1: 0, q2: 0, otros: 0 };
+
+  var lastRowLog = getLastUsedRowInColumnA_(sheetLog);
+  if (lastRowLog >= 2) {
+    var rows = sheetLog.getRange(2, 1, lastRowLog - 1, 7).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i][0] === "" || rows[i][0] === null || rows[i][0] === undefined) {
+        continue;
+      }
+      var rAnio = parseInt(rows[i][1], 10);
+      var rMes = canonicalMonth_(rows[i][2]);
+      if (rAnio !== anio || rMes !== mes) {
+        continue;
+      }
+      var rubro = normalizeRubroIngreso_(rows[i][3]);
+      var val = toIntegerCOP_(rows[i][6]);
+      if (rubro === "1ra Quincena") {
+        hasRubro.q1 = true;
+        sums.q1 += val;
+      } else if (rubro === "2da Quincena") {
+        hasRubro.q2 = true;
+        sums.q2 += val;
+      } else if (rubro === "Otros Ingresos") {
+        hasRubro.otros = true;
+        sums.otros += val;
+      }
+    }
+  }
+
+  var finalQ1 = (hasRubro.q1 || forceRubro === "1ra Quincena") ? sums.q1 : current.q1;
+  var finalQ2 = (hasRubro.q2 || forceRubro === "2da Quincena") ? sums.q2 : current.q2;
+  var finalOtros = (hasRubro.otros || forceRubro === "Otros Ingresos") ? sums.otros : current.otros;
+
+  sheetIngresos.getRange(found.rowNumber, 3, 1, 3)
+    .setValues([[finalQ1, finalQ2, finalOtros]])
+    .setNumberFormat("$#,##0");
+
+  return {
+    q1: finalQ1,
+    q2: finalQ2,
+    otros: finalOtros,
+    total: finalQ1 + finalQ2 + finalOtros
+  };
+}
+
+function readIncomeLogSummary_(ss, tz, anio, mes) {
+  var sheetLog = ss.getSheetByName(SHEET_REGISTRO_INGRESOS);
+  var empty = {
+    movimientos: [],
+    ahorroMes: { q1: 0, q2: 0, otros: 0, total: 0 },
+    resumenCuentasMes: [],
+    acumuladoAhorroTotal: 0,
+    acumuladoAhorroPorCuenta: []
+  };
+
+  if (!sheetLog) {
+    return empty;
+  }
+
+  var lastRowA = getLastUsedRowInColumnA_(sheetLog);
+  if (lastRowA < 2) {
+    return empty;
+  }
+
+  var values = sheetLog.getRange(2, 1, lastRowA - 1, 9).getValues();
+  var movimientos = [];
+  var ahorroMes = { q1: 0, q2: 0, otros: 0, total: 0 };
+  var cuentasMesMap = {};
+  var acumuladoAhorroTotal = 0;
+  var acumuladoAhorroMap = {};
+
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    if (row[0] === "" || row[0] === null || row[0] === undefined) {
+      continue;
+    }
+
+    var fechaIso = formatCellDate_(row[0], tz);
+    var parsed = parseISODate_(fechaIso);
+    var rAnio = parseInt(row[1], 10);
+    if ((!rAnio || isNaN(rAnio)) && parsed) {
+      rAnio = parsed.year;
+    }
+    var rMes = canonicalMonth_(row[2]);
+    if (!rMes && parsed) {
+      rMes = MESES[parsed.month - 1];
+    }
+
+    var rubro = normalizeRubroIngreso_(row[3]) || "Otros Ingresos";
+    var categoria = normalizeText_(row[4]) || "Otros";
+    var concepto = normalizeText_(row[5]);
+    var valor = toIntegerCOP_(row[6]);
+    var cuenta = normalizeText_(row[7]) || "Sin asignar";
+    var dispRaw = normalizeText_(row[8]);
+    var disponibilidad = (DISPONIBILIDADES_INGRESO.indexOf(dispRaw) !== -1)
+      ? dispRaw
+      : defaultDisponibilidadForCuenta_(cuenta);
+
+    var isAhorro = (disponibilidad === "Ahorro / Cajita / Bolsillo");
+
+    // Acumulado histórico en Cajitas y Bolsillos (todos los meses/años)
+    if (isAhorro) {
+      acumuladoAhorroTotal += valor;
+      if (!acumuladoAhorroMap[cuenta]) {
+        acumuladoAhorroMap[cuenta] = { cuenta: cuenta, total: 0, count: 0 };
+      }
+      acumuladoAhorroMap[cuenta].total += valor;
+      acumuladoAhorroMap[cuenta].count += 1;
+    }
+
+    if (rAnio !== anio || rMes !== mes) {
+      continue;
+    }
+
+    if (isAhorro) {
+      ahorroMes.total += valor;
+      if (rubro === "1ra Quincena") ahorroMes.q1 += valor;
+      else if (rubro === "2da Quincena") ahorroMes.q2 += valor;
+      else ahorroMes.otros += valor;
+    }
+
+    var mapKey = cuenta + "::" + disponibilidad;
+    if (!cuentasMesMap[mapKey]) {
+      cuentasMesMap[mapKey] = {
+        cuenta: cuenta,
+        disponibilidad: disponibilidad,
+        total: 0,
+        count: 0
+      };
+    }
+    cuentasMesMap[mapKey].total += valor;
+    cuentasMesMap[mapKey].count += 1;
+
+    movimientos.push({
+      rowNumber: i + 2,
+      fecha: fechaIso,
+      anio: rAnio,
+      mes: rMes,
+      rubro: rubro,
+      categoria: categoria,
+      concepto: concepto,
+      valor: valor,
+      cuenta: cuenta,
+      disponibilidad: disponibilidad
+    });
+  }
+
+  movimientos.sort(function (a, b) {
+    if (a.fecha !== b.fecha) {
+      return a.fecha < b.fecha ? 1 : -1;
+    }
+    return b.rowNumber - a.rowNumber;
+  });
+
+  var resumenCuentasMes = [];
+  for (var k in cuentasMesMap) {
+    if (cuentasMesMap.hasOwnProperty(k)) {
+      resumenCuentasMes.push(cuentasMesMap[k]);
+    }
+  }
+  resumenCuentasMes.sort(function (a, b) {
+    return b.total - a.total;
+  });
+
+  var acumuladoAhorroPorCuenta = [];
+  for (var aKey in acumuladoAhorroMap) {
+    if (acumuladoAhorroMap.hasOwnProperty(aKey)) {
+      acumuladoAhorroPorCuenta.push(acumuladoAhorroMap[aKey]);
+    }
+  }
+  acumuladoAhorroPorCuenta.sort(function (a, b) {
+    return b.total - a.total;
+  });
+
+  return {
+    movimientos: movimientos,
+    ahorroMes: ahorroMes,
+    resumenCuentasMes: resumenCuentasMes,
+    acumuladoAhorroTotal: acumuladoAhorroTotal,
+    acumuladoAhorroPorCuenta: acumuladoAhorroPorCuenta
+  };
+}
+
+function normalizeRubroIngreso_(val) {
+  var clean = stripAccents_(normalizeText_(val)).toLowerCase();
+  if (clean === "q1" || clean === "1ra quincena") return "1ra Quincena";
+  if (clean === "q2" || clean === "2da quincena") return "2da Quincena";
+  if (clean === "otros" || clean === "otros ingresos") return "Otros Ingresos";
+  return "";
+}
+
+function defaultDisponibilidadForCuenta_(cuenta) {
+  return CUENTAS_AHORRO.indexOf(cuenta) !== -1
+    ? "Ahorro / Cajita / Bolsillo"
+    : "Disponible para gastar";
+}
+
+/* ============================================================================
+ * UTILIDADES GENERALES
  * ========================================================================== */
 
 /**
