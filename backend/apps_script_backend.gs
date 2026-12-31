@@ -101,6 +101,7 @@ var CUENTAS_AHORRO = [
 
 var DISPONIBILIDADES_INGRESO = [
   "Disponible para gastar",
+  "Apartado para Tarjeta",
   "Ahorro / Cajita / Bolsillo"
 ];
 
@@ -267,14 +268,14 @@ function handleSummary_(anioParam, mesParam) {
   // 1. Leer totales de ingresos del año + mes (fuente compatible con Dashboard Anual)
   var ingresos = readIncomeForMonth_(sheetIngresos, anio, mes);
 
-  // 2. Leer detalle de Registro_Ingresos (si existe) + totales en Cajitas/Bolsillos y por cuenta
+  // 2. Leer detalle de Registro_Ingresos (si existe) + totales en Cajitas/Bolsillos y Apartado para Tarjeta
   var incomeDetails = readIncomeLogSummary_(ss, tz, anio, mes);
 
-  // Calcular ingresos libres para gastar (excluyendo lo guardado en Cajitas/Bolsillos)
-  var ingresosLibresQ1 = ingresos.q1 - incomeDetails.ahorroMes.q1;
-  var ingresosLibresQ2 = ingresos.q2 - incomeDetails.ahorroMes.q2;
-  var ingresosLibresOtros = ingresos.otros - incomeDetails.ahorroMes.otros;
-  var ingresosLibresTotal = ingresos.total - incomeDetails.ahorroMes.total;
+  // Ingresos libres en cuenta: excluyen tanto Cajitas/Bolsillos (ahorro) como Apartado para Tarjeta
+  var ingresosLibresQ1 = ingresos.q1 - incomeDetails.ahorroMes.q1 - incomeDetails.apartadoTarjetaMes.q1;
+  var ingresosLibresQ2 = ingresos.q2 - incomeDetails.ahorroMes.q2 - incomeDetails.apartadoTarjetaMes.q2;
+  var ingresosLibresOtros = ingresos.otros - incomeDetails.ahorroMes.otros - incomeDetails.apartadoTarjetaMes.otros;
+  var ingresosLibresTotal = ingresos.total - incomeDetails.ahorroMes.total - incomeDetails.apartadoTarjetaMes.total;
 
   // 3. Leer gastos del año + mes (y tarjetas pendientes del mes anterior)
   var mesIdx = MESES.indexOf(mes);
@@ -423,6 +424,7 @@ function handleSummary_(anioParam, mesParam) {
       acumuladoTotal: incomeDetails.acumuladoAhorroTotal,
       acumuladoPorCuenta: incomeDetails.acumuladoAhorroPorCuenta
     },
+    apartadoTarjeta: incomeDetails.apartadoTarjetaMes,
     resumenCuentasMes: incomeDetails.resumenCuentasMes,
     ingresosDetalle: incomeDetails.movimientos,
     saldosSinDetallar: saldosSinDetallar,
@@ -454,9 +456,9 @@ function handleSummary_(anioParam, mesParam) {
       q1: ingresos.q1 - gastosQ1,
       q2: ingresos.q2 - gastosQ2,
       total: ingresos.total - gastosTotal,
-      paraGastarQ1: ingresosLibresQ1 - gastosQ1,
-      paraGastarQ2: ingresosLibresQ2 - gastosQ2,
-      paraGastarTotal: ingresosLibresTotal - gastosTotal
+      paraGastarQ1: (ingresosLibresQ1 + incomeDetails.apartadoTarjetaMes.q1) - gastosQ1,
+      paraGastarQ2: (ingresosLibresQ2 + incomeDetails.apartadoTarjetaMes.q2) - gastosQ2,
+      paraGastarTotal: (ingresosLibresTotal + incomeDetails.apartadoTarjetaMes.total) - gastosTotal
     },
     movimientos: movimientos,
     fijosCargados: fijosCargados
@@ -750,7 +752,9 @@ function handleMoveIncome_(body) {
 
     var defaultSplitConcepto = (disponibilidad === "Ahorro / Cajita / Bolsillo")
       ? ("Ahorro: " + concepto)
-      : ("Traslado: " + concepto);
+      : (disponibilidad === "Apartado para Tarjeta")
+        ? ("Pago tarjeta: " + concepto)
+        : ("Traslado: " + concepto);
     var nuevoConcepto = normalizeText_(body.nuevoConcepto) || defaultSplitConcepto;
 
     // 1. Reducir la fila original
@@ -1425,6 +1429,7 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
   var empty = {
     movimientos: [],
     ahorroMes: { q1: 0, q2: 0, otros: 0, total: 0 },
+    apartadoTarjetaMes: { q1: 0, q2: 0, otros: 0, total: 0 },
     resumenCuentasMes: [],
     acumuladoAhorroTotal: 0,
     acumuladoAhorroPorCuenta: [],
@@ -1443,6 +1448,7 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
   var values = sheetLog.getRange(2, 1, lastRowA - 1, 9).getValues();
   var movimientos = [];
   var ahorroMes = { q1: 0, q2: 0, otros: 0, total: 0 };
+  var apartadoTarjetaMes = { q1: 0, q2: 0, otros: 0, total: 0 };
   var cuentasMesMap = {};
   var acumuladoAhorroTotal = 0;
   var acumuladoAhorroMap = {};
@@ -1500,6 +1506,11 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
       if (rubro === "1ra Quincena") ahorroMes.q1 += valor;
       else if (rubro === "2da Quincena") ahorroMes.q2 += valor;
       else ahorroMes.otros += valor;
+    } else if (disponibilidad === "Apartado para Tarjeta") {
+      apartadoTarjetaMes.total += valor;
+      if (rubro === "1ra Quincena") apartadoTarjetaMes.q1 += valor;
+      else if (rubro === "2da Quincena") apartadoTarjetaMes.q2 += valor;
+      else apartadoTarjetaMes.otros += valor;
     }
 
     var mapKey = cuenta + "::" + disponibilidad;
@@ -1558,6 +1569,7 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
   return {
     movimientos: movimientos,
     ahorroMes: ahorroMes,
+    apartadoTarjetaMes: apartadoTarjetaMes,
     resumenCuentasMes: resumenCuentasMes,
     acumuladoAhorroTotal: acumuladoAhorroTotal,
     acumuladoAhorroPorCuenta: acumuladoAhorroPorCuenta,

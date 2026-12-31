@@ -66,6 +66,7 @@ export type CuentaIngreso =
 
 export type DisponibilidadIngreso =
   | 'Disponible para gastar'
+  | 'Apartado para Tarjeta'
   | 'Ahorro / Cajita / Bolsillo';
 
 export type AppTab = 'register' | 'summary' | 'settings';
@@ -172,6 +173,7 @@ export interface SummaryResponse {
   ingresos: IngresosMes;
   ingresosLibres?: IngresosMes;
   ahorroCajitas?: AhorroCajitasResumen;
+  apartadoTarjeta?: IngresosMes;
   resumenCuentasMes?: ResumenCuentaIngreso[];
   ingresosDetalle?: IngresoMovimiento[];
   saldosSinDetallar?: SaldoSinDetallar[];

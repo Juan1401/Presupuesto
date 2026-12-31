@@ -340,7 +340,11 @@ export default function App() {
     const opId = createOperationId();
     const nowIso = new Date().toISOString();
     const dispShort =
-      payload.disponibilidad === 'Ahorro / Cajita / Bolsillo' ? 'Cajita/Bolsillo' : 'Disponible';
+      payload.disponibilidad === 'Ahorro / Cajita / Bolsillo'
+        ? 'Cajita/Bolsillo'
+        : payload.disponibilidad === 'Apartado para Tarjeta'
+          ? 'Pago Tarjeta'
+          : 'Disponible';
     const detalle = `${payload.cuenta} · ${payload.categoria} · ${dispShort}`;
 
     const enqueueLocal = (reasonMsg: string) => {

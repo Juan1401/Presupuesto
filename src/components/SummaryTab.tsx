@@ -29,6 +29,7 @@ import type {
 import { formatCOP, formatShortDateCO } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { MoveIncomeModal, type MoveIncomeActionOptions } from './MoveIncomeModal';
+import { SavingsBreakdownModal } from './SavingsBreakdownModal';
 
 interface SummaryTabProps {
   anio: number;
@@ -90,6 +91,7 @@ export function SummaryTab({
   const [modalBusy, setModalBusy] = useState(false);
   const [importingLegacy, setImportingLegacy] = useState(false);
   const [movingIncome, setMovingIncome] = useState<IngresoMovimiento | null>(null);
+  const [showBreakdown, setShowBreakdown] = useState(false);
 
   const [confirmState, setConfirmState] = useState<
     | null
@@ -97,11 +99,36 @@ export function SummaryTab({
     | { kind: 'payCard'; medio: MedioPago; amount: number; count: number }
   >(null);
 
-  // Ingresos libres y cajitas (retrocompatible si el Apps Script aún no se actualiza)
+  // Apartado para Tarjeta (cliente fallback si Apps Script aún no devuelve apartadoTarjeta)
+  const apartadoTarjeta = useMemo(() => {
+    if (!summary) return { q1: 0, q2: 0, otros: 0, total: 0 };
+    if (summary.apartadoTarjeta) return summary.apartadoTarjeta;
+    let q1 = 0;
+    let q2 = 0;
+    let otros = 0;
+    for (const inc of summary.ingresosDetalle ?? []) {
+      if (inc.disponibilidad !== 'Apartado para Tarjeta') continue;
+      if (inc.rubro === '1ra Quincena') q1 += inc.valor;
+      else if (inc.rubro === '2da Quincena') q2 += inc.valor;
+      else otros += inc.valor;
+    }
+    return { q1, q2, otros, total: q1 + q2 + otros };
+  }, [summary]);
+
+  // Ingresos libres REALES en cuenta (excluyen Cajitas/Bolsillos Y Apartado para Tarjeta)
   const ingresosLibres = useMemo(() => {
     if (!summary) return { q1: 0, q2: 0, otros: 0, total: 0 };
-    return summary.ingresosLibres ?? summary.ingresos;
-  }, [summary]);
+    if (summary.apartadoTarjeta && summary.ingresosLibres) {
+      return summary.ingresosLibres;
+    }
+    const base = summary.ingresosLibres ?? summary.ingresos;
+    return {
+      q1: base.q1 - apartadoTarjeta.q1,
+      q2: base.q2 - apartadoTarjeta.q2,
+      otros: base.otros - apartadoTarjeta.otros,
+      total: base.total - apartadoTarjeta.total,
+    };
+  }, [summary, apartadoTarjeta]);
 
   const ahorroCajitas = useMemo(() => {
     if (!summary?.ahorroCajitas) {
@@ -117,14 +144,22 @@ export function SummaryTab({
     return summary.ahorroCajitas;
   }, [summary]);
 
+  // Neto tras tarjetas (NO resta Apartado para Tarjeta dos veces)
   const disponibleParaGastar = useMemo(() => {
     if (!summary) return { q1: 0, q2: 0, total: 0 };
+    if (summary.apartadoTarjeta) {
+      return {
+        q1: summary.disponible.paraGastarQ1 ?? summary.disponible.q1,
+        q2: summary.disponible.paraGastarQ2 ?? summary.disponible.q2,
+        total: summary.disponible.paraGastarTotal ?? summary.disponible.total,
+      };
+    }
     return {
-      q1: summary.disponible.paraGastarQ1 ?? summary.disponible.q1,
-      q2: summary.disponible.paraGastarQ2 ?? summary.disponible.q2,
-      total: summary.disponible.paraGastarTotal ?? summary.disponible.total,
+      q1: (ingresosLibres.q1 + apartadoTarjeta.q1) - summary.gastosQuincena.q1,
+      q2: (ingresosLibres.q2 + apartadoTarjeta.q2) - summary.gastosQuincena.q2,
+      total: (ingresosLibres.total + apartadoTarjeta.total) - summary.gastosQuincena.total,
     };
-  }, [summary]);
+  }, [summary, ingresosLibres, apartadoTarjeta]);
 
   // Gastos Ya Pagados y Saldo "En Cuenta Hoy" (con fallback cliente)
   const gastosPagados = useMemo(() => {
@@ -144,7 +179,7 @@ export function SummaryTab({
 
   const enCuentaHoy = useMemo(() => {
     if (!summary) return { q1: 0, q2: 0, total: 0 };
-    if (summary.enCuentaHoy) return summary.enCuentaHoy;
+    if (summary.apartadoTarjeta && summary.enCuentaHoy) return summary.enCuentaHoy;
     return {
       q1: ingresosLibres.q1 - gastosPagados.q1,
       q2: ingresosLibres.q2 - gastosPagados.q2,
@@ -180,8 +215,14 @@ export function SummaryTab({
     let cajitas = 0;
     let plataformas = 0;
     for (const inc of ingresosDetalle) {
-      if (inc.disponibilidad === 'Ahorro / Cajita / Bolsillo') cajitas++;
-      else disponibles++;
+      if (
+        inc.disponibilidad === 'Ahorro / Cajita / Bolsillo' ||
+        inc.disponibilidad === 'Apartado para Tarjeta'
+      ) {
+        cajitas++;
+      } else {
+        disponibles++;
+      }
       if ((CATEGORIAS_PLATAFORMAS as readonly string[]).includes(inc.categoria)) {
         plataformas++;
       }
@@ -197,10 +238,13 @@ export function SummaryTab({
   const filteredIngresos = useMemo(() => {
     return ingresosDetalle.filter((inc) => {
       if (incomeFilter === 'DISPONIBLES') {
-        return inc.disponibilidad !== 'Ahorro / Cajita / Bolsillo';
+        return inc.disponibilidad === 'Disponible para gastar';
       }
       if (incomeFilter === 'CAJITAS') {
-        return inc.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+        return (
+          inc.disponibilidad === 'Ahorro / Cajita / Bolsillo' ||
+          inc.disponibilidad === 'Apartado para Tarjeta'
+        );
       }
       if (incomeFilter === 'PLATAFORMAS') {
         return (CATEGORIAS_PLATAFORMAS as readonly string[]).includes(inc.categoria);
@@ -284,20 +328,23 @@ export function SummaryTab({
         ? 'Pagar 2daQ'
         : 'Pagar mes';
 
-  // Barra dual sobre ingresos libres: Ya Pagado (teal) + Por Pagar Tarjetas (ámbar)
+  // Barra dual sobre ingresos libres + apartado tarjeta: Ya Pagado (teal) + Falta cubrir Tarjetas (ámbar)
+  const faltaCubrirTarjeta = Math.max(0, porPagarMes.total - apartadoTarjeta.total);
+
   const barPercents = useMemo(() => {
-    if (ingresosLibres.total <= 0) {
+    const baseIngresos = ingresosLibres.total;
+    if (baseIngresos <= 0) {
       return {
         paidPct: gastosPagados.total > 0 ? 100 : 0,
-        cardPct: gastosPagados.total > 0 ? 0 : porPagarMes.total > 0 ? 100 : 0,
+        cardPct: gastosPagados.total > 0 ? 0 : faltaCubrirTarjeta > 0 ? 100 : 0,
       };
     }
-    const rawPaid = (gastosPagados.total / ingresosLibres.total) * 100;
-    const rawCard = (porPagarMes.total / ingresosLibres.total) * 100;
+    const rawPaid = (gastosPagados.total / baseIngresos) * 100;
+    const rawCard = (faltaCubrirTarjeta / baseIngresos) * 100;
     const paidPct = Math.min(100, Math.max(0, rawPaid));
     const cardPct = Math.min(100 - paidPct, Math.max(0, rawCard));
     return { paidPct, cardPct };
-  }, [ingresosLibres.total, gastosPagados.total, porPagarMes.total]);
+  }, [ingresosLibres.total, gastosPagados.total, faltaCubrirTarjeta]);
 
   const cuentasMes = summary?.resumenCuentasMes ?? [];
 
@@ -570,15 +617,15 @@ export function SummaryTab({
                 </button>
               )}
 
-              {/* Tarjeta Hero limpia: EN CUENTA HOY */}
+              {/* Tarjeta Hero limpia: DISPONIBLE EN CUENTA */}
               <section className="rounded-3xl border border-slate-800/90 bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950/40 p-5 shadow-xl">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-widest text-teal-300/90">
-                      En Cuenta Hoy
+                      Disponible en Cuenta
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-400">
-                      Ingresos libres − Ya pagados
+                      Cuenta libre − Ya pagados
                     </p>
                   </div>
                   <span className="rounded-full bg-slate-800/90 px-2.5 py-1 text-[11px] font-medium text-slate-300">
@@ -594,7 +641,7 @@ export function SummaryTab({
                   {formatCOP(enCuentaHoy.total)}
                 </p>
 
-                {/* Barra dual minimalista: Pagado (teal) + Tarjetas por pagar (ámbar) */}
+                {/* Barra dual minimalista: Pagado (teal) + Falta cubrir Tarjetas (ámbar) */}
                 <div className="mt-4">
                   <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
                     {barPercents.paidPct > 0 && (
@@ -617,10 +664,33 @@ export function SummaryTab({
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      Tarjetas {Math.round(barPercents.cardPct)}%
+                      {apartadoTarjeta.total > 0 ? 'Falta tarjeta' : 'Tarjetas'}{' '}
+                      {Math.round(barPercents.cardPct)}%
                     </span>
                   </div>
                 </div>
+
+                {/* Fila táctil cuando hay dinero apartado específicamente para pagar tarjeta */}
+                {apartadoTarjeta.total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBreakdown(true)}
+                    className="mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-950/25 px-3 py-2 text-left transition hover:bg-amber-950/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-amber-200">
+                        Apartado Pago Tarjeta
+                      </p>
+                      <p className="text-[10px] text-amber-200/70">
+                        No disponible para gastar · Ver desglose
+                      </p>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-amber-300">
+                      {formatCOP(apartadoTarjeta.total)}
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </button>
+                )}
 
                 {/* Pie limpio con 2 métricas clave */}
                 <div className="mt-4 grid grid-cols-2 divide-x divide-slate-800 border-t border-slate-800/90 pt-3.5">
@@ -641,6 +711,13 @@ export function SummaryTab({
                     >
                       {formatCOP(porPagarMes.total)}
                     </p>
+                    {apartadoTarjeta.total > 0 && porPagarMes.total > 0 && (
+                      <p className="mt-0.5 text-[10px] text-amber-300/80">
+                        {faltaCubrirTarjeta > 0
+                          ? `Faltan ${formatCOP(faltaCubrirTarjeta)}`
+                          : 'Cubierto por apartado'}
+                      </p>
+                    )}
                   </button>
 
                   <div className="pl-3.5 text-right">
@@ -660,7 +737,7 @@ export function SummaryTab({
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={() => setSubTab('ingresos')}
+                  onClick={() => setShowBreakdown(true)}
                   className="rounded-2xl border border-slate-800/90 bg-slate-900/80 p-3.5 text-left transition hover:border-violet-500/40"
                 >
                   <div className="flex items-center justify-between text-violet-300">
@@ -673,11 +750,11 @@ export function SummaryTab({
                   <p className="mt-0.5 text-lg font-bold text-violet-200">
                     {formatCOP(ahorroCajitas.total)}
                   </p>
-                  {ahorroCajitas.acumuladoTotal > 0 && (
-                    <p className="mt-0.5 truncate text-[10px] text-violet-300/75">
-                      Acum. {formatCOP(ahorroCajitas.acumuladoTotal)}
-                    </p>
-                  )}
+                  <p className="mt-0.5 truncate text-[10px] text-violet-300/75">
+                    {ahorroCajitas.acumuladoTotal > 0
+                      ? `Acum. ${formatCOP(ahorroCajitas.acumuladoTotal)} · Ver`
+                      : 'Toca para ver desglose'}
+                  </p>
                 </button>
 
                 <button
@@ -1026,14 +1103,21 @@ export function SummaryTab({
               {/* Resumen compacto de Cajitas, Bolsillos y Cuentas */}
               <section className="space-y-3 rounded-2xl border border-slate-800/90 bg-slate-900/80 p-3.5">
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowBreakdown(true)}
+                    className="rounded-xl border border-violet-500/25 bg-violet-950/25 p-3 text-left transition hover:border-violet-400/50"
+                  >
                     <p className="text-[11px] font-medium text-violet-300">
                       Cajitas / Bolsillos
                     </p>
                     <p className="mt-0.5 text-lg font-bold text-violet-200">
                       {formatCOP(ahorroCajitas.total)}
                     </p>
-                  </div>
+                    <p className="mt-0.5 text-[10px] text-violet-300/75">
+                      Ver desglose →
+                    </p>
+                  </button>
                   <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
                     <p className="text-[11px] font-medium text-emerald-300">
                       Ingresos Libres
@@ -1041,6 +1125,11 @@ export function SummaryTab({
                     <p className="mt-0.5 text-lg font-bold text-emerald-200">
                       {formatCOP(ingresosLibres.total)}
                     </p>
+                    {apartadoTarjeta.total > 0 && (
+                      <p className="mt-0.5 text-[10px] text-amber-300/90">
+                        +{formatCOP(apartadoTarjeta.total)} tarjeta
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1048,6 +1137,7 @@ export function SummaryTab({
                   <div className="divide-y divide-slate-800/70">
                     {cuentasMes.map((c) => {
                       const isAhorro = c.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+                      const isTarjeta = c.disponibilidad === 'Apartado para Tarjeta';
                       return (
                         <div
                           key={`${c.cuenta}-${c.disponibilidad}`}
@@ -1059,16 +1149,28 @@ export function SummaryTab({
                             </p>
                             <p
                               className={`text-[10px] ${
-                                isAhorro ? 'text-violet-300' : 'text-emerald-300'
+                                isAhorro
+                                  ? 'text-violet-300'
+                                  : isTarjeta
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
                               }`}
                             >
-                              {isAhorro ? 'Cajita / Bolsillo' : 'Disponible'} · {c.count}{' '}
-                              {c.count === 1 ? 'mov.' : 'movs.'}
+                              {isAhorro
+                                ? 'Cajita / Bolsillo'
+                                : isTarjeta
+                                  ? 'Pago Tarjeta'
+                                  : 'Disponible'}{' '}
+                              · {c.count} {c.count === 1 ? 'mov.' : 'movs.'}
                             </p>
                           </div>
                           <p
                             className={`shrink-0 text-xs font-bold ${
-                              isAhorro ? 'text-violet-200' : 'text-emerald-200'
+                              isAhorro
+                                ? 'text-violet-200'
+                                : isTarjeta
+                                  ? 'text-amber-200'
+                                  : 'text-emerald-200'
                             }`}
                           >
                             {formatCOP(c.total)}
@@ -1137,6 +1239,7 @@ export function SummaryTab({
                 <ul className="divide-y divide-slate-800/80 overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/70">
                   {filteredIngresos.map((inc) => {
                     const isAhorro = inc.disponibilidad === 'Ahorro / Cajita / Bolsillo';
+                    const isTarjeta = inc.disponibilidad === 'Apartado para Tarjeta';
                     return (
                       <li key={`${inc.rowNumber}-${inc.concepto}`} className="p-3.5">
                         <div className="flex items-start justify-between gap-3">
@@ -1147,7 +1250,13 @@ export function SummaryTab({
                             <p className="mt-0.5 truncate text-[11px] text-slate-400">
                               {formatShortDateCO(inc.fecha)} · {inc.categoria} ·{' '}
                               <span
-                                className={isAhorro ? 'text-violet-300' : 'text-emerald-300'}
+                                className={
+                                  isAhorro
+                                    ? 'text-violet-300'
+                                    : isTarjeta
+                                      ? 'text-amber-300'
+                                      : 'text-emerald-300'
+                                }
                               >
                                 {inc.cuenta}
                               </span>
@@ -1160,10 +1269,18 @@ export function SummaryTab({
                             </p>
                             <p
                               className={`mt-0.5 text-[10px] font-semibold ${
-                                isAhorro ? 'text-violet-300' : 'text-slate-400'
+                                isAhorro
+                                  ? 'text-violet-300'
+                                  : isTarjeta
+                                    ? 'text-amber-300'
+                                    : 'text-slate-400'
                               }`}
                             >
-                              {isAhorro ? 'Cajita / Bolsillo' : 'Disponible'}
+                              {isAhorro
+                                ? 'Cajita / Bolsillo'
+                                : isTarjeta
+                                  ? 'Pago Tarjeta'
+                                  : 'Disponible'}
                             </p>
                           </div>
                         </div>
@@ -1188,6 +1305,22 @@ export function SummaryTab({
           )}
         </>
       )}
+
+      {/* Modal de desglose de Cajitas, Bolsillos y Apartado Pago Tarjeta */}
+      <SavingsBreakdownModal
+        open={showBreakdown}
+        mes={mes}
+        anio={anio}
+        ingresosDetalle={ingresosDetalle}
+        ahorroCajitas={ahorroCajitas}
+        apartadoTarjetaTotal={apartadoTarjeta.total}
+        isOnline={isOnline}
+        onClose={() => setShowBreakdown(false)}
+        onMoveClick={(inc) => {
+          setShowBreakdown(false);
+          setMovingIncome(inc);
+        }}
+      />
 
       {/* Modal para mover (todo o una parte) o eliminar ingreso */}
       <MoveIncomeModal

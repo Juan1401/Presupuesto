@@ -121,6 +121,7 @@ export const CUENTAS_INGRESO_ACTIVAS: readonly CuentaIngreso[] = [
 
 export const DISPONIBILIDADES_INGRESO: readonly DisponibilidadIngreso[] = [
   'Disponible para gastar',
+  'Apartado para Tarjeta',
   'Ahorro / Cajita / Bolsillo',
 ] as const;
 

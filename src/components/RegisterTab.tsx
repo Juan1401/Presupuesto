@@ -682,24 +682,27 @@ export function RegisterTab({
             <span className="block text-xs font-medium text-slate-300">
               Disponibilidad para gastar
             </span>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
+            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
               {DISPONIBILIDADES_INGRESO.map((disp) => {
                 const active = disponibilidadIngreso === disp;
                 const isAhorro = disp === 'Ahorro / Cajita / Bolsillo';
+                const isTarjeta = disp === 'Apartado para Tarjeta';
                 return (
                   <button
                     key={disp}
                     type="button"
                     onClick={() => setDisponibilidadIngreso(disp)}
-                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                    className={`min-h-[44px] rounded-xl border px-2 text-[11px] font-semibold leading-tight transition ${
                       active
                         ? isAhorro
                           ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                          : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : isTarjeta
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                         : 'border-slate-700/80 bg-slate-950 text-slate-400 hover:border-slate-600'
                     }`}
                   >
-                    {isAhorro ? 'Ahorro / Cajita' : 'Disponible para gastar'}
+                    {isAhorro ? 'Ahorro / Cajita' : isTarjeta ? 'Pago Tarjeta' : 'Disponible'}
                   </button>
                 );
               })}

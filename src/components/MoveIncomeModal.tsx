@@ -47,6 +47,9 @@ function suggestSplitConcept(
   if (targetDisponibilidad === 'Ahorro / Cajita / Bolsillo') {
     return `Ahorro: ${originConcept}`;
   }
+  if (targetDisponibilidad === 'Apartado para Tarjeta') {
+    return `Apartado tarjeta: ${originConcept}`;
+  }
   if (originDisponibilidad === 'Ahorro / Cajita / Bolsillo') {
     return `Liberado: ${originConcept}`;
   }
@@ -180,7 +183,9 @@ export function MoveIncomeModal({
             className={
               income.disponibilidad === 'Ahorro / Cajita / Bolsillo'
                 ? 'text-violet-300'
-                : 'text-emerald-300'
+                : income.disponibilidad === 'Apartado para Tarjeta'
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
             }
           >
             {income.disponibilidad}
@@ -355,25 +360,28 @@ export function MoveIncomeModal({
           <span className="block text-xs font-medium text-slate-300">
             ¿Cómo cuenta en tu presupuesto?
           </span>
-          <div className="mt-1.5 grid grid-cols-2 gap-2">
+          <div className="mt-1.5 grid grid-cols-3 gap-1.5">
             {DISPONIBILIDADES_INGRESO.map((d) => {
               const active = disponibilidad === d;
               const isAhorro = d === 'Ahorro / Cajita / Bolsillo';
+              const isTarjeta = d === 'Apartado para Tarjeta';
               return (
                 <button
                   key={d}
                   type="button"
                   disabled={busy}
                   onClick={() => handleSelectDisponibilidad(d)}
-                  className={`min-h-[44px] rounded-xl border px-2.5 text-xs font-semibold transition ${
+                  className={`min-h-[44px] rounded-xl border px-2 text-[11px] font-semibold leading-tight transition ${
                     active
                       ? isAhorro
                         ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                        : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : isTarjeta
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                       : 'border-slate-700/80 bg-slate-950 text-slate-400 hover:border-slate-600'
                   }`}
                 >
-                  {isAhorro ? 'Ahorro / Cajita' : 'Disponible'}
+                  {isAhorro ? 'Ahorro / Cajita' : isTarjeta ? 'Pago Tarjeta' : 'Disponible'}
                 </button>
               );
             })}
