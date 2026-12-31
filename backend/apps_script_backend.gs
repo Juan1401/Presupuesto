@@ -276,12 +276,22 @@ function handleSummary_(anioParam, mesParam) {
   var ingresosLibresOtros = ingresos.otros - incomeDetails.ahorroMes.otros;
   var ingresosLibresTotal = ingresos.total - incomeDetails.ahorroMes.total;
 
-  // 3. Leer gastos del año + mes
+  // 3. Leer gastos del año + mes (y tarjetas pendientes del mes anterior)
+  var mesIdx = MESES.indexOf(mes);
+  var prevAnio = mesIdx === 0 ? anio - 1 : anio;
+  var prevMes = mesIdx === 0 ? MESES[11] : MESES[mesIdx - 1];
+  var prevPendingTotal = 0;
+  var prevPendingCount = 0;
+  var prevPendingByMedio = {};
+
   var lastRowA = getLastUsedRowInColumnA_(sheetGastos);
   var movimientos = [];
   var gastosQ1 = 0;
   var gastosQ2 = 0;
   var gastosSinQuincena = 0;
+  var gastosPagadosQ1 = 0;
+  var gastosPagadosQ2 = 0;
+  var gastosPagadosSinQuincena = 0;
   var fijosCargados = false;
 
   if (lastRowA >= 2) {
@@ -311,7 +321,10 @@ function handleSummary_(anioParam, mesParam) {
         rowMes = MESES[parsed.month - 1];
       }
 
-      if (rowAnio !== anio || rowMes !== mes) {
+      var isCurrent = (rowAnio === anio && rowMes === mes);
+      var isPrev = (rowAnio === prevAnio && rowMes === prevMes);
+
+      if (!isCurrent && !isPrev) {
         continue;
       }
 
@@ -324,16 +337,33 @@ function handleSummary_(anioParam, mesParam) {
       var cuotas = normalizeCuotas_(row[9], disp[9]);
       var estado = normalizeText_(row[10]) || "Pendiente";
 
+      if (isPrev) {
+        if (estado === "Cobrado (Por Pagar)") {
+          prevPendingTotal += valor;
+          prevPendingCount++;
+          var mKey = medio || "OTRO";
+          if (!prevPendingByMedio[mKey]) {
+            prevPendingByMedio[mKey] = { medio: mKey, total: 0, count: 0 };
+          }
+          prevPendingByMedio[mKey].total += valor;
+          prevPendingByMedio[mKey].count++;
+        }
+        continue;
+      }
+
       if (tipo === "Fijo") {
         fijosCargados = true;
       }
 
       if (quincena === "1ra Quincena") {
         gastosQ1 += valor;
+        if (estado === "Pagado") gastosPagadosQ1 += valor;
       } else if (quincena === "2da Quincena") {
         gastosQ2 += valor;
+        if (estado === "Pagado") gastosPagadosQ2 += valor;
       } else {
         gastosSinQuincena += valor;
+        if (estado === "Pagado") gastosPagadosSinQuincena += valor;
       }
 
       movimientos.push({
@@ -359,6 +389,17 @@ function handleSummary_(anioParam, mesParam) {
   });
 
   var gastosTotal = gastosQ1 + gastosQ2 + gastosSinQuincena;
+  var gastosPagadosTotal = gastosPagadosQ1 + gastosPagadosQ2 + gastosPagadosSinQuincena;
+
+  var prevPendingList = [];
+  for (var pmKey in prevPendingByMedio) {
+    if (prevPendingByMedio.hasOwnProperty(pmKey)) {
+      prevPendingList.push(prevPendingByMedio[pmKey]);
+    }
+  }
+  prevPendingList.sort(function (a, b) {
+    return b.total - a.total;
+  });
 
   // Detectar saldos previos en la hoja Ingresos que aún no tienen filas detalladas en Registro_Ingresos
   var saldosSinDetallar = computeUntrackedLegacyIncomes_(ingresos, incomeDetails.rubrosConDetalle);
@@ -390,6 +431,24 @@ function handleSummary_(anioParam, mesParam) {
       q2: gastosQ2,
       sinQuincena: gastosSinQuincena,
       total: gastosTotal
+    },
+    gastosPagados: {
+      q1: gastosPagadosQ1,
+      q2: gastosPagadosQ2,
+      sinQuincena: gastosPagadosSinQuincena,
+      total: gastosPagadosTotal
+    },
+    enCuentaHoy: {
+      q1: ingresosLibresQ1 - gastosPagadosQ1,
+      q2: ingresosLibresQ2 - gastosPagadosQ2,
+      total: ingresosLibresTotal - gastosPagadosTotal
+    },
+    tarjetasMesAnterior: {
+      anio: prevAnio,
+      mes: prevMes,
+      total: prevPendingTotal,
+      count: prevPendingCount,
+      porMedio: prevPendingList
     },
     disponible: {
       q1: ingresos.q1 - gastosQ1,

@@ -151,6 +151,20 @@ export interface SaldoSinDetallar {
   valor: number;
 }
 
+export interface TarjetasMesAnteriorMedio {
+  medio: string;
+  total: number;
+  count: number;
+}
+
+export interface TarjetasMesAnterior {
+  anio: number;
+  mes: MesNombre;
+  total: number;
+  count: number;
+  porMedio: TarjetasMesAnteriorMedio[];
+}
+
 export interface SummaryResponse {
   ok: true;
   anio: number;
@@ -162,6 +176,13 @@ export interface SummaryResponse {
   ingresosDetalle?: IngresoMovimiento[];
   saldosSinDetallar?: SaldoSinDetallar[];
   gastosQuincena: GastosQuincena;
+  gastosPagados?: GastosQuincena;
+  enCuentaHoy?: {
+    q1: number;
+    q2: number;
+    total: number;
+  };
+  tarjetasMesAnterior?: TarjetasMesAnterior;
   disponible: DisponibleMes;
   movimientos: Movimiento[];
   fijosCargados: boolean;

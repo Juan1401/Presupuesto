@@ -73,22 +73,22 @@ export function MoveIncomeModal({
 
   useEffect(() => {
     if (!income) return;
-    const isCurrentlyAhorro = income.disponibilidad === 'Ahorro / Cajita / Bolsillo';
-    // Sugerir cuenta destino útil: si está libre -> Cajita Nu; si está en cajita -> Nequi
-    const suggestedCuenta: CuentaIngreso =
+    // Conservar la cuenta y disponibilidad actuales para que cambiar solo la disponibilidad funcione en 1 toque
+    const currentCuenta: CuentaIngreso =
       income.cuenta === 'Sin asignar'
-        ? 'Nequi'
-        : isCurrentlyAhorro
-          ? 'Nequi'
-          : 'Cajita de Ahorro Nu';
-    const suggestedDisp = getDefaultDisponibilidadForCuenta(suggestedCuenta);
+        ? 'Bancolombia Ahorros (Disponible)'
+        : (income.cuenta as CuentaIngreso);
+    const currentDisp: DisponibilidadIngreso =
+      income.cuenta === 'Sin asignar'
+        ? 'Disponible para gastar'
+        : income.disponibilidad;
 
     setMoveMode('all');
     setMontoParcial(0);
-    setCuenta(suggestedCuenta);
-    setDisponibilidad(suggestedDisp);
+    setCuenta(currentCuenta);
+    setDisponibilidad(currentDisp);
     setNuevoConcepto(
-      suggestSplitConcept(income.concepto, suggestedDisp, income.disponibilidad)
+      suggestSplitConcept(income.concepto, currentDisp, income.disponibilidad)
     );
     setConceptoEditado(false);
     setFechaMovimiento(getTodayISO());
