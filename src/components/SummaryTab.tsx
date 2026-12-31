@@ -49,6 +49,7 @@ interface SummaryTabProps {
     options: MoveIncomeActionOptions
   ) => Promise<void>;
   onDeleteIncome: (income: IngresoMovimiento) => Promise<void>;
+  onImportLegacyIncomes: () => Promise<void>;
   onGoToSettings: () => void;
 }
 
@@ -77,6 +78,7 @@ export function SummaryTab({
   onUpdateStatus,
   onMoveIncome,
   onDeleteIncome,
+  onImportLegacyIncomes,
   onGoToSettings,
 }: SummaryTabProps) {
   const [quincenaFilter, setQuincenaFilter] = useState<QuincenaFilter>('ALL');
@@ -84,6 +86,7 @@ export function SummaryTab({
   const [incomeFilter, setIncomeFilter] = useState<IncomeFilter>('TODOS');
   const [busyRow, setBusyRow] = useState<number | null>(null);
   const [modalBusy, setModalBusy] = useState(false);
+  const [importingLegacy, setImportingLegacy] = useState(false);
   const [movingIncome, setMovingIncome] = useState<IngresoMovimiento | null>(null);
 
   const [confirmState, setConfirmState] = useState<
@@ -307,6 +310,41 @@ export function SummaryTab({
   };
 
   const cuentasMes = summary?.resumenCuentasMes ?? [];
+
+  // Fallback cliente: si Apps Script aún no devuelve saldosSinDetallar, lo inferimos comparando Ingresos vs ingresosDetalle
+  const saldosSinDetallar = useMemo(() => {
+    if (!summary) return [];
+    if (summary.saldosSinDetallar) return summary.saldosSinDetallar;
+    const detalle = summary.ingresosDetalle ?? [];
+    const hasQ1 = detalle.some((i) => i.rubro === '1ra Quincena');
+    const hasQ2 = detalle.some((i) => i.rubro === '2da Quincena');
+    const hasOtros = detalle.some((i) => i.rubro === 'Otros Ingresos');
+    const missing: Array<{ rubro: string; valor: number }> = [];
+    if (summary.ingresos.q1 > 0 && !hasQ1) {
+      missing.push({ rubro: '1ra Quincena', valor: summary.ingresos.q1 });
+    }
+    if (summary.ingresos.q2 > 0 && !hasQ2) {
+      missing.push({ rubro: '2da Quincena', valor: summary.ingresos.q2 });
+    }
+    if (summary.ingresos.otros > 0 && !hasOtros) {
+      missing.push({ rubro: 'Otros Ingresos', valor: summary.ingresos.otros });
+    }
+    return missing;
+  }, [summary]);
+
+  const totalSinDetallar = useMemo(
+    () => saldosSinDetallar.reduce((acc, s) => acc + s.valor, 0),
+    [saldosSinDetallar]
+  );
+
+  const handleImportLegacyClick = async () => {
+    setImportingLegacy(true);
+    try {
+      await onImportLegacyIncomes();
+    } finally {
+      setImportingLegacy(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -765,6 +803,34 @@ export function SummaryTab({
                 {filteredIngresos.length} mostrados
               </span>
             </div>
+
+            {saldosSinDetallar.length > 0 && (
+              <div className="space-y-2.5 rounded-2xl border border-amber-500/35 bg-amber-950/30 p-3.5">
+                <div className="text-xs text-amber-100">
+                  <p className="font-semibold">
+                    Tienes ingresos previos sin detallar en {mes} {anio}:
+                  </p>
+                  <p className="mt-1 text-amber-200/90">
+                    {saldosSinDetallar
+                      .map((s) => `${s.rubro} (${formatCOP(s.valor)})`)
+                      .join(' · ')}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-300">
+                    Impórtalos a Detalle de Ingresos para asignarlos a tu cuenta o mover una parte (ej. $200.000) a una Cajita/Bolsillo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isOnline || importingLegacy}
+                  onClick={() => void handleImportLegacyClick()}
+                  className="min-h-[44px] w-full rounded-xl bg-amber-400 px-3.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
+                >
+                  {importingLegacy
+                    ? 'Importando...'
+                    : `Importar a Detalle de Ingresos (${formatCOP(totalSinDetallar)})`}
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-4 gap-1.5">
               {(

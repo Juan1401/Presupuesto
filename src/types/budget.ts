@@ -146,6 +146,11 @@ export interface Movimiento {
   estado: EstadoGasto;
 }
 
+export interface SaldoSinDetallar {
+  rubro: RubroIngreso;
+  valor: number;
+}
+
 export interface SummaryResponse {
   ok: true;
   anio: number;
@@ -155,6 +160,7 @@ export interface SummaryResponse {
   ahorroCajitas?: AhorroCajitasResumen;
   resumenCuentasMes?: ResumenCuentaIngreso[];
   ingresosDetalle?: IngresoMovimiento[];
+  saldosSinDetallar?: SaldoSinDetallar[];
   gastosQuincena: GastosQuincena;
   disponible: DisponibleMes;
   movimientos: Movimiento[];

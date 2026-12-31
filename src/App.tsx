@@ -13,6 +13,7 @@ import {
   addIncomeEntry,
   deleteIncomeEntry,
   fetchSummary,
+  importLegacyIncomes,
   loadFixedExpenses,
   markCardPaid,
   moveIncomeEntry,
@@ -483,6 +484,19 @@ export default function App() {
     }
   };
 
+  const handleImportLegacyIncomes = async () => {
+    try {
+      const res = await importLegacyIncomes(settings, {
+        anio: summaryAnio,
+        mes: summaryMes,
+      });
+      showToast('success', res.message);
+      await loadSummaryData(summaryAnio, summaryMes, true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudieron importar los saldos previos.');
+    }
+  };
+
   // Acciones de Ajustes
   const handleSaveSettings = (next: AppSettings) => {
     saveSettings(next);
@@ -588,6 +602,7 @@ export default function App() {
             onUpdateStatus={handleUpdateStatus}
             onMoveIncome={handleMoveIncome}
             onDeleteIncome={handleDeleteIncome}
+            onImportLegacyIncomes={handleImportLegacyIncomes}
             onGoToSettings={() => setActiveTab('settings')}
           />
         )}

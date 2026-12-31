@@ -219,6 +219,24 @@ export function deleteIncomeEntry(
   });
 }
 
+export interface ImportLegacyIncomesResponse extends BaseApiResponse {
+  ok: true;
+  anio: number;
+  mes: MesNombre;
+  importedCount: number;
+  message: string;
+}
+
+export function importLegacyIncomes(
+  settings: AppSettings,
+  payload: { anio: number; mes: MesNombre }
+): Promise<ImportLegacyIncomesResponse> {
+  return apiPost<ImportLegacyIncomesResponse>(settings, {
+    action: 'importLegacyIncomes',
+    ...payload,
+  });
+}
+
 export interface SaveIncomeResponse extends BaseApiResponse {
   ok: true;
   anio: number;

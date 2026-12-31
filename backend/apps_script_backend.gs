@@ -180,6 +180,9 @@ function doPost(e) {
       case "deleteIncome":
         result = handleDeleteIncome_(body);
         break;
+      case "importLegacyIncomes":
+        result = handleImportLegacyIncomes_(body);
+        break;
       case "saveIncome":
         result = handleSaveIncome_(body);
         break;
@@ -357,6 +360,9 @@ function handleSummary_(anioParam, mesParam) {
 
   var gastosTotal = gastosQ1 + gastosQ2 + gastosSinQuincena;
 
+  // Detectar saldos previos en la hoja Ingresos que aún no tienen filas detalladas en Registro_Ingresos
+  var saldosSinDetallar = computeUntrackedLegacyIncomes_(ingresos, incomeDetails.rubrosConDetalle);
+
   return {
     ok: true,
     anio: anio,
@@ -378,6 +384,7 @@ function handleSummary_(anioParam, mesParam) {
     },
     resumenCuentasMes: incomeDetails.resumenCuentasMes,
     ingresosDetalle: incomeDetails.movimientos,
+    saldosSinDetallar: saldosSinDetallar,
     gastosQuincena: {
       q1: gastosQ1,
       q2: gastosQ2,
@@ -787,6 +794,43 @@ function handleDeleteIncome_(body) {
     mes: mes,
     ingresos: synced,
     message: "Ingreso \"" + concepto + "\" eliminado y totales actualizados."
+  };
+}
+
+/**
+ * Importa explícitamente los saldos previos de la hoja Ingresos (que aún no tienen detalle en
+ * Registro_Ingresos) para que aparezcan en Detalle de Ingresos y puedan ubicarse o dividirse.
+ */
+function handleImportLegacyIncomes_(body) {
+  var anio = parseInt(body.anio, 10);
+  var mes = canonicalMonth_(body.mes);
+
+  if (!anio || isNaN(anio)) {
+    return { ok: false, error: "Año inválido." };
+  }
+  if (!mes) {
+    return { ok: false, error: "Mes inválido." };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetIngresos = getRequiredSheet_(ss, SHEET_INGRESOS);
+  var sheetLog = ensureIncomeLogSheet_(ss);
+
+  var imported = 0;
+  for (var i = 0; i < RUBROS_INGRESO.length; i++) {
+    if (migrateLegacyIncomeIfNeeded_(sheetIngresos, sheetLog, anio, mes, RUBROS_INGRESO[i])) {
+      imported++;
+    }
+  }
+
+  return {
+    ok: true,
+    anio: anio,
+    mes: mes,
+    importedCount: imported,
+    message: imported > 0
+      ? "Se importaron " + imported + " saldos previos a Detalle de Ingresos. Ahora ya puedes ubicarlos o mover una parte."
+      : "Todos los ingresos de " + mes + " " + anio + " ya estaban detallados."
   };
 }
 
@@ -1324,7 +1368,8 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
     ahorroMes: { q1: 0, q2: 0, otros: 0, total: 0 },
     resumenCuentasMes: [],
     acumuladoAhorroTotal: 0,
-    acumuladoAhorroPorCuenta: []
+    acumuladoAhorroPorCuenta: [],
+    rubrosConDetalle: { q1: false, q2: false, otros: false }
   };
 
   if (!sheetLog) {
@@ -1342,6 +1387,7 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
   var cuentasMesMap = {};
   var acumuladoAhorroTotal = 0;
   var acumuladoAhorroMap = {};
+  var rubrosConDetalle = { q1: false, q2: false, otros: false };
 
   for (var i = 0; i < values.length; i++) {
     var row = values[i];
@@ -1385,6 +1431,10 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
     if (rAnio !== anio || rMes !== mes) {
       continue;
     }
+
+    if (rubro === "1ra Quincena") rubrosConDetalle.q1 = true;
+    else if (rubro === "2da Quincena") rubrosConDetalle.q2 = true;
+    else rubrosConDetalle.otros = true;
 
     if (isAhorro) {
       ahorroMes.total += valor;
@@ -1451,8 +1501,23 @@ function readIncomeLogSummary_(ss, tz, anio, mes) {
     ahorroMes: ahorroMes,
     resumenCuentasMes: resumenCuentasMes,
     acumuladoAhorroTotal: acumuladoAhorroTotal,
-    acumuladoAhorroPorCuenta: acumuladoAhorroPorCuenta
+    acumuladoAhorroPorCuenta: acumuladoAhorroPorCuenta,
+    rubrosConDetalle: rubrosConDetalle
   };
+}
+
+function computeUntrackedLegacyIncomes_(ingresos, rubrosConDetalle) {
+  var list = [];
+  if (ingresos.q1 > 0 && !rubrosConDetalle.q1) {
+    list.push({ rubro: "1ra Quincena", valor: ingresos.q1 });
+  }
+  if (ingresos.q2 > 0 && !rubrosConDetalle.q2) {
+    list.push({ rubro: "2da Quincena", valor: ingresos.q2 });
+  }
+  if (ingresos.otros > 0 && !rubrosConDetalle.otros) {
+    list.push({ rubro: "Otros Ingresos", valor: ingresos.otros });
+  }
+  return list;
 }
 
 function normalizeRubroIngreso_(val) {
