@@ -18,8 +18,6 @@ import {
   TARJETAS_CREDITO,
 } from '../constants/budget';
 import type {
-  CuentaIngreso,
-  DisponibilidadIngreso,
   EstadoGasto,
   IngresoMovimiento,
   MedioPago,
@@ -30,7 +28,7 @@ import type {
 } from '../types/budget';
 import { formatCOP, formatShortDateCO } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
-import { MoveIncomeModal } from './MoveIncomeModal';
+import { MoveIncomeModal, type MoveIncomeActionOptions } from './MoveIncomeModal';
 
 interface SummaryTabProps {
   anio: number;
@@ -48,8 +46,7 @@ interface SummaryTabProps {
   onUpdateStatus: (mov: Movimiento, nextEstado: EstadoGasto) => Promise<void>;
   onMoveIncome: (
     income: IngresoMovimiento,
-    cuenta: CuentaIngreso,
-    disponibilidad: DisponibilidadIngreso
+    options: MoveIncomeActionOptions
   ) => Promise<void>;
   onDeleteIncome: (income: IngresoMovimiento) => Promise<void>;
   onGoToSettings: () => void;
@@ -288,12 +285,11 @@ export function SummaryTab({
 
   const handleMoveSubmit = async (
     income: IngresoMovimiento,
-    cuenta: CuentaIngreso,
-    disponibilidad: DisponibilidadIngreso
+    options: MoveIncomeActionOptions
   ) => {
     setModalBusy(true);
     try {
-      await onMoveIncome(income, cuenta, disponibilidad);
+      await onMoveIncome(income, options);
       setMovingIncome(null);
     } finally {
       setModalBusy(false);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Wallet } from 'lucide-react';
 import { BottomNav } from './components/BottomNav';
+import type { MoveIncomeActionOptions } from './components/MoveIncomeModal';
 import { OfflineBanner } from './components/OfflineBanner';
 import { RegisterTab } from './components/RegisterTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -37,8 +38,6 @@ import type {
   AddIncomePayload,
   AppSettings,
   AppTab,
-  CuentaIngreso,
-  DisponibilidadIngreso,
   EstadoGasto,
   IngresoMovimiento,
   LocalMovementItem,
@@ -452,15 +451,17 @@ export default function App() {
 
   const handleMoveIncome = async (
     income: IngresoMovimiento,
-    cuenta: CuentaIngreso,
-    disponibilidad: DisponibilidadIngreso
+    options: MoveIncomeActionOptions
   ) => {
     try {
       const res = await moveIncomeEntry(settings, {
         rowNumber: income.rowNumber,
         concepto: income.concepto,
-        cuenta,
-        disponibilidad,
+        cuenta: options.cuenta,
+        disponibilidad: options.disponibilidad,
+        monto: options.monto,
+        nuevoConcepto: options.nuevoConcepto,
+        fechaMovimiento: options.fechaMovimiento,
       });
       showToast('success', res.message);
       await loadSummaryData(summaryAnio, summaryMes, true);

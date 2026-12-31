@@ -180,8 +180,13 @@ export function addIncomeEntry(
 
 export interface MoveIncomeResponse extends BaseApiResponse {
   ok: true;
+  split?: boolean;
   rowNumber: number;
+  newRowNumber?: number;
   concepto: string;
+  nuevoConcepto?: string;
+  movedAmount?: number;
+  remainingAmount?: number;
   cuenta: string;
   disponibilidad: string;
   message: string;

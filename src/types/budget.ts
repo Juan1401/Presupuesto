@@ -197,6 +197,9 @@ export interface MoveIncomePayload {
   concepto: string;
   cuenta: CuentaIngreso;
   disponibilidad: DisponibilidadIngreso;
+  monto?: number;
+  nuevoConcepto?: string;
+  fechaMovimiento?: string;
 }
 
 export interface DeleteIncomePayload {

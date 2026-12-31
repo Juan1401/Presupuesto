@@ -608,6 +608,8 @@ function handleAddIncome_(body) {
 
 /**
  * Mueve un ingreso existente entre cuentas/cajitas/bolsillos y actualiza su disponibilidad.
+ * Si se envía un 'monto' parcial (0 < monto < valor actual), divide la fila automáticamente:
+ * resta 'monto' de la fila original y crea una nueva fila en la cuenta destino sin duplicar ingresos.
  */
 function handleMoveIncome_(body) {
   var rowNumber = parseInt(body.rowNumber, 10);
@@ -640,7 +642,8 @@ function handleMoveIncome_(body) {
     return { ok: false, error: "La fila " + rowNumber + " no existe. Actualiza el resumen." };
   }
 
-  var sheetConcepto = normalizeText_(sheetLog.getRange(rowNumber, 6).getValue());
+  var rowVals = sheetLog.getRange(rowNumber, 1, 1, 9).getValues()[0];
+  var sheetConcepto = normalizeText_(rowVals[5]);
   if (sheetConcepto !== concepto) {
     return {
       ok: false,
@@ -648,10 +651,82 @@ function handleMoveIncome_(body) {
     };
   }
 
+  var originalValor = toIntegerCOP_(rowVals[6]);
+  var hasMonto = body.monto !== undefined && body.monto !== null && body.monto !== "";
+  var monto = hasMonto ? toIntegerCOP_(body.monto) : originalValor;
+
+  if (hasMonto) {
+    if (isNaN(monto) || monto <= 0) {
+      return { ok: false, error: "El monto a mover debe ser mayor a 0." };
+    }
+    if (monto > originalValor) {
+      return {
+        ok: false,
+        error: "El monto a mover ($" + monto + ") supera el valor actual de este ingreso ($" + originalValor + ")."
+      };
+    }
+  }
+
+  // Movimiento parcial: dividir la fila sin alterar el total mensual de la hoja Ingresos
+  if (monto < originalValor) {
+    var remaining = originalValor - monto;
+    var tz = ss.getSpreadsheetTimeZone() || "America/Bogota";
+    var origDateIso = formatCellDate_(rowVals[0], tz);
+    var parsedMoveDate = parseISODate_(normalizeText_(body.fechaMovimiento)) || parseISODate_(origDateIso);
+    var moveDateObj = parsedMoveDate
+      ? new Date(parsedMoveDate.year, parsedMoveDate.month - 1, parsedMoveDate.day)
+      : (rowVals[0] instanceof Date ? rowVals[0] : new Date());
+
+    var origAnio = parseInt(rowVals[1], 10) || (parsedMoveDate ? parsedMoveDate.year : new Date().getFullYear());
+    var origMes = canonicalMonth_(rowVals[2]) || (parsedMoveDate ? MESES[parsedMoveDate.month - 1] : MESES[0]);
+    var origRubro = normalizeRubroIngreso_(rowVals[3]) || "Otros Ingresos";
+    var origCategoria = normalizeText_(rowVals[4]) || "Otros";
+
+    var defaultSplitConcepto = (disponibilidad === "Ahorro / Cajita / Bolsillo")
+      ? ("Ahorro: " + concepto)
+      : ("Traslado: " + concepto);
+    var nuevoConcepto = normalizeText_(body.nuevoConcepto) || defaultSplitConcepto;
+
+    // 1. Reducir la fila original
+    sheetLog.getRange(rowNumber, 7).setValue(remaining).setNumberFormat("$#,##0");
+
+    // 2. Crear la nueva fila con el monto movido en la cuenta/cajita destino
+    var nextRow = Math.max(2, lastRowA + 1);
+    writeIncomeLogRow_(
+      sheetLog,
+      nextRow,
+      moveDateObj,
+      origAnio,
+      origMes,
+      origRubro,
+      origCategoria,
+      nuevoConcepto,
+      monto,
+      cuenta,
+      disponibilidad
+    );
+
+    return {
+      ok: true,
+      split: true,
+      rowNumber: rowNumber,
+      newRowNumber: nextRow,
+      concepto: concepto,
+      nuevoConcepto: nuevoConcepto,
+      movedAmount: monto,
+      remainingAmount: remaining,
+      cuenta: cuenta,
+      disponibilidad: disponibilidad,
+      message: "Se movieron " + formatCOPText_(monto) + " a " + cuenta + " (quedan " + formatCOPText_(remaining) + " en el ingreso original)."
+    };
+  }
+
+  // Movimiento total de la fila
   sheetLog.getRange(rowNumber, 8, 1, 2).setValues([[cuenta, disponibilidad]]);
 
   return {
     ok: true,
+    split: false,
     rowNumber: rowNumber,
     concepto: concepto,
     cuenta: cuenta,
@@ -1561,6 +1636,13 @@ function formatCellDate_(val, tz) {
     return Utilities.formatDate(parsed, tz, "yyyy-MM-dd");
   }
   return str;
+}
+
+function formatCOPText_(val) {
+  var n = Math.round(Number(val) || 0);
+  var sign = n < 0 ? "-" : "";
+  var absStr = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return sign + "$" + absStr;
 }
 
 function daysInMonth_(year, month) {
